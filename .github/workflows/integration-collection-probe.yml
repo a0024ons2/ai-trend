@@ -1,0 +1,275 @@
+name: AI Trend integration collection probe
+on:
+  workflow_dispatch:
+permissions: {}
+concurrency:
+  group: integration-collection-probe
+  cancel-in-progress: false
+jobs:
+  probe:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    steps:
+      - name: Prepare and test integration controller
+        run: |
+          set -eu
+          cat > integrate.py <<'AI_TREND_INTEGRATE_PY'
+          import hashlib
+          import json
+          import os
+          import re
+          import subprocess
+          import sys
+          from datetime import datetime,timezone
+          from pathlib import Path
+
+          # Fixed commit and blob IDs verified against the repository. This is a transition
+          # probe; production will use ordinary Python files rather than workflow heredocs.
+          COMMIT="68313fd4ebaba965ed7b6cf4a25aadd0a4a75ddc"
+          WORKFLOWS={
+           "news":("quality-probe.yml","1df4931a1857fa59d96879275eb3f39e3f833ca9",{"collect.py":"AI_TREND_COLLECT_PY","summarize.py":"AI_TREND_SUMMARIZE_PY","test_selection.py":"AI_TREND_TEST_PY"}),
+           "prices":("comparison-quality-probe.yml","47421764e917b2bdc5e5249915319cb78447bb89",{"compare.py":"AI_TREND_COMPARE_PY","test_compare.py":"AI_TREND_COMPARE_TEST_PY"}),
+           "features":("feature-probe.yml","0abfb748be117ba4524cc56b72923a296575aeeb",{"collect.py":"AI_TREND_COLLECT_PY","summarize.py":"AI_TREND_SUMMARIZE_PY","test_feature.py":"AI_TREND_TEST_PY"}),
+           "api":("api-comparison-probe.yml","9db2689d68e0cd334060c0ecf453ddc44563cb3b",{"collect.py":"AI_TREND_TRANSPORT_PY","extract.py":"AI_TREND_API_EXTRACT_PY","test_api.py":"AI_TREND_API_TEST_PY"}),
+           "oss":("oss-probe.yml","e5931d86ee1a2d3fddc3caa29107b68c23db9c0e",{"sources.py":"AI_TREND_SOURCES_PY","collect.py":"AI_TREND_COLLECT_PY","oss.py":"AI_TREND_OSS_PY","test_oss.py":"AI_TREND_TEST_OSS_PY"}),
+           "repair":("source-repair-probe.yml","5d2faf7ed956912d9d905c1bcba297331d4faad4",{"collect.py":"AI_TREND_COLLECT_PY","benchmark.py":"AI_TREND_BENCHMARK_PY","repair.py":"AI_TREND_REPAIR_PY","test_benchmark.py":"AI_TREND_TEST_BENCHMARK_PY","test_repair.py":"AI_TREND_TEST_REPAIR_PY"}),
+          }
+          # Catalog adapter uses only the model catalog portion of the corrected benchmark
+          # parser. Arena is fetched once, by repair.py.
+          JOBS={
+           "news":("news","collect.py","probe-input.json"),
+           "prices":("prices","compare.py","comparison-probe-result.json"),
+           "features":("features","collect.py","feature-input.json"),
+           "api":("api","extract.py","api-probe-result.json"),
+           "oss":("oss","oss.py","oss-probe-result.json"),
+           "benchmarks_and_llms":("repair","repair.py","repair-probe-result.json"),
+           "model_catalog":("repair","catalog_adapter.py","catalog-result.json"),
+          }
+          # Explicitly deferred at user request: not a new source or feature in this probe.
+          BACKLOG=[{"id":"oss-platform-watch","status":"deferred",
+            "scope":"LibreChat and similar AI integration platforms; consider Open WebUI, Dify, local runtimes and agent frameworks without changing the five news categories"}]
+
+          def blob_sha(raw):
+              return hashlib.sha1(b"blob "+str(len(raw)).encode()+b"\0"+raw).hexdigest()
+
+          def extract(raw,expected,files):
+              if blob_sha(raw)!=expected:
+                  raise ValueError("workflow identity mismatch")
+              text=raw.decode("utf-8")
+              out={}
+              for name,marker in files.items():
+                  prefix="          cat > "+name+" <<'"+marker+"'\n"
+                  end="\n          "+marker+"\n"
+                  if text.count(prefix)!=1:
+                      raise ValueError("heredoc start")
+                  rest=text.split(prefix,1)[1]
+                  if end not in rest:
+                      raise ValueError("heredoc end")
+                  body=rest.split(end,1)[0]
+                  lines=body.split("\n")
+                  if any(line and not line.startswith("          ") for line in lines):
+                      raise ValueError("indentation")
+                  code="\n".join(line[10:] if line else "" for line in lines)+"\n"
+                  compile(code,name,"exec")
+                  out[name]=code
+              return out
+
+          def materialize(repo,root):
+              for group,(filename,sha,files) in WORKFLOWS.items():
+                  raw=subprocess.check_output(["git","-C",str(repo),"show",COMMIT+":.github/workflows/"+filename],timeout=20)
+                  scripts=extract(raw,sha,files)
+                  target=root/group
+                  target.mkdir(parents=True,exist_ok=False)
+                  for name,code in scripts.items():
+                      (target/name).write_text(code,encoding="utf-8")
+              (root/"repair"/"catalog_adapter.py").write_text(CATALOG_ADAPTER,encoding="utf-8")
+
+          CATALOG_ADAPTER = """import hashlib,json,time
+          from datetime import datetime,timezone
+          from urllib.error import HTTPError,URLError
+          from collect import SOURCES,MAX_BYTES,fetch_chain,allowed,FetchBlocked
+          from benchmark import model_candidates
+          catalog=[];sources=[]
+          for sid,provider,url in SOURCES:
+              status={"source":sid,"provider":provider,"url":url,"status":"unavailable"}
+              try:
+                  time.sleep(0.6)
+                  raw,mime,final,hops=fetch_chain(sid,url,MAX_BYTES,check_robots=allowed)
+                  if mime not in ("text/plain","text/markdown","text/x-markdown"):
+                      raise ValueError("markdown expected")
+                  rows,capped=model_candidates(provider,raw.decode("utf-8-sig"))
+                  catalog.extend(rows)
+                  status.update(status="fetched",models=len(rows),capped=capped,final_url=final,
+                                document_hash=hashlib.sha256(raw).hexdigest())
+              except (HTTPError,URLError,TimeoutError,ValueError,OSError) as exc:
+                  status.update(status="unavailable",error_type=type(exc).__name__)
+              status["checked_at"]=datetime.now(timezone.utc).isoformat()
+              sources.append(status)
+          with open("catalog-result.json","w",encoding="utf-8") as f:
+              json.dump({"catalog":catalog,"sources":sources},f,ensure_ascii=True)
+          """
+
+          def now():
+              return datetime.now(timezone.utc).isoformat()
+          def list_of_dicts(obj,key):
+              v=obj.get(key)
+              if not isinstance(v,list) or len(v)>2000 or not all(isinstance(r,dict) for r in v):
+                  raise ValueError("list schema")
+              return v
+          def sources_for(job,obj):
+              return list_of_dicts(obj,"results" if job in ("prices","api") else "sources")
+          def count_for(job,obj):
+              if job in ("news","features"):
+                  return len(list_of_dicts(obj,"records"))
+              if job in ("prices","api"):
+                  keys=("candidates","conditional_candidates") if job=="prices" else ("price_candidates","condition_candidates")
+                  return sum(len(list_of_dicts(r,k)) for r in sources_for(job,obj) for k in keys if k in r)
+              if job=="oss":
+                  return len(list_of_dicts(obj,"models"))+len(list_of_dicts(obj,"documents"))
+              if job=="model_catalog":
+                  return len(list_of_dicts(obj,"catalog"))
+              if job=="benchmarks_and_llms":
+                  d=obj.get("documents")
+                  if not isinstance(d,dict):
+                      raise ValueError("documents schema")
+                  muse=d.get("muse_news",{"models":[]})
+                  grok=d.get("grok_models",[])
+                  if not isinstance(muse,dict) or not isinstance(muse.get("models"),list) or not isinstance(grok,list):
+                      raise ValueError("document shape")
+                  rows=list_of_dicts(obj,"benchmark_candidates")
+                  if rows and obj.get("arena_license_verified") is not True:
+                      raise ValueError("unlicensed benchmark")
+                  return len(rows)+len(muse["models"])+len(grok)
+              raise ValueError("unknown job")
+
+          def section(job,obj):
+              if not isinstance(obj,dict):
+                  raise ValueError("object expected")
+              rows=sources_for(job,obj)
+              if not rows or any(not isinstance(r.get("status"),str) for r in rows):
+                  raise ValueError("source status schema")
+              successful=sum(r["status"] in ("ok","fetched","license_verified") for r in rows)
+              n=count_for(job,obj)
+              # "collected" refers to acquisition only, never to fact verification.
+              status="collected" if successful==len(rows) else "partial" if successful else "failed"
+              if successful and not n and job!="news":
+                  status="partial"
+              return {"status":status,"sources_total":len(rows),"sources_successful":successful,
+                      "candidate_count":n,"review_required":True,"data":obj}
+
+          def read_result(path):
+              if not path.is_file() or path.stat().st_size>5_000_000:
+                  raise ValueError("result bounds")
+              return json.loads(path.read_text(encoding="utf-8"),parse_constant=lambda _: (_ for _ in ()).throw(ValueError("nonfinite")))
+
+          def execute(job,root):
+              group,script,result=JOBS[job]
+              cwd=root/group
+              # No inference API or secrets passed in this integration run.
+              env={k:v for k,v in os.environ.items() if k in ("PATH","LANG","LC_ALL","HOME","TZ","SYSTEMROOT")}
+              env["PYTHONDONTWRITEBYTECODE"]="1"
+              try:
+                  p=subprocess.run([sys.executable,script],cwd=cwd,env=env,stdin=subprocess.DEVNULL,stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL,timeout=240)
+                  if p.returncode:
+                      return {"status":"failed","reason":"collector_exit","returncode":p.returncode,"review_required":True}
+                  return section(job,read_result(cwd/result))
+              except (ValueError,OSError,subprocess.TimeoutExpired):
+                  return {"status":"failed","reason":"collector_result_or_timeout","review_required":True}
+
+          def bundle(sections):
+              if set(sections)!=set(JOBS):
+                  raise ValueError("stage coverage")
+              usable=sum(s.get("status") in ("collected","partial") for s in sections.values())
+              return {"integration_schema_version":1,"generated_at":now(),"status":"review_only" if usable else "failed",
+                      "publishable":False,"inference_api_calls":0,"sections":sections,"deferred":BACKLOG}
+
+          def main():
+              repo=Path(sys.argv[1]).resolve(); root=Path(sys.argv[2]).resolve()
+              root.mkdir(exist_ok=False)
+              materialize(repo,root)
+              sections={}
+              for group in WORKFLOWS:
+                  p=subprocess.run([sys.executable,"-m","unittest","discover","-p","test_*.py","-q"],cwd=root/group,
+                                   stdin=subprocess.DEVNULL,stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL,timeout=60)
+                  if p.returncode:
+                      raise SystemExit("INTEGRATION_REGRESSION_FAILED "+group)
+                  print("INTEGRATION_REGRESSION_PASS",group,flush=True)
+              for job in JOBS:
+                  sections[job]=execute(job,root)
+                  result=sections[job]
+                  print("INTEGRATION_SECTION "+json.dumps({"section":job,**{k:v for k,v in result.items() if k!="data"}}),flush=True)
+              r=bundle(sections)
+              (root/"review-bundle.json").write_text(json.dumps(r,ensure_ascii=True,allow_nan=False),encoding="utf-8")
+              passed=sum(s["status"]=="collected" for s in sections.values())
+              partial=sum(s["status"]=="partial" for s in sections.values())
+              failed=len(sections)-passed-partial
+              print("INTEGRATION_COVERAGE",passed,partial,failed,flush=True)
+              print("INFERENCE_API_CALLS 0",flush=True)
+              print("PUBLISHABLE false",flush=True)
+              print("INTEGRATION_POC_PASS" if passed==len(sections) else "INTEGRATION_POC_PARTIAL",flush=True)
+              if not passed and not partial:
+                  raise SystemExit("INTEGRATION_NO_USABLE_SECTIONS")
+
+          if __name__=="__main__":
+              main()
+          AI_TREND_INTEGRATE_PY
+          cat > test_integrate.py <<'AI_TREND_TEST_INTEGRATE_PY'
+          import unittest
+          from integrate import extract,blob_sha,section,bundle,JOBS,WORKFLOWS,BACKLOG
+          class IntegrationTest(unittest.TestCase):
+              def test_extract(self):
+                  raw=b"          cat > test.py <<'MARK'\n          x = 1\n          MARK\n"
+                  self.assertEqual(extract(raw,blob_sha(raw),{"test.py":"MARK"}),{"test.py":"x = 1\n"})
+              def test_blob_change(self):
+                  with self.assertRaises(ValueError):
+                      extract(b"other","0"*40,{"test.py":"MARK"})
+              def test_bad_indent(self):
+                  raw=b"          cat > test.py <<'MARK'\nx = 1\n          MARK\n"
+                  with self.assertRaises(ValueError):
+                      extract(raw,blob_sha(raw),{"test.py":"MARK"})
+              def test_news_empty_valid(self):
+                  r=section("news",{"sources":[{"status":"ok"}],"records":[]})
+                  self.assertEqual(r["status"],"collected")
+                  self.assertEqual(r["candidate_count"],0)
+              def test_partial(self):
+                  r=section("prices",{"results":[{"status":"fetched","candidates":[{}]},{"status":"unavailable"}]})
+                  self.assertEqual(r["status"],"partial")
+                  self.assertEqual(r["candidate_count"],1)
+              def test_failure(self):
+                  self.assertEqual(section("news",{"sources":[{"status":"unavailable"}],"records":[]})["status"],"failed")
+              def test_no_source_evidence(self):
+                  with self.assertRaises(ValueError):
+                      section("news",{"sources":[],"records":[]})
+              def test_malformed(self):
+                  with self.assertRaises(ValueError):
+                      section("features",{"sources":[{"status":"fetched"}],"records":"bad"})
+              def test_no_benchmark_without_license(self):
+                  with self.assertRaises(ValueError):
+                      section("benchmarks_and_llms",{"sources":[{"status":"fetched"}],"benchmark_candidates":[{}],"documents":{},"arena_license_verified":False})
+              def test_no_publish(self):
+                  r=bundle({k:{"status":"collected"} for k in JOBS})
+                  self.assertFalse(r["publishable"])
+                  self.assertEqual(r["inference_api_calls"],0)
+                  self.assertEqual(r["status"],"review_only")
+                  self.assertEqual(r["deferred"],BACKLOG)
+              def test_missing_section(self):
+                  with self.assertRaises(ValueError): bundle({})
+              def test_all_failed(self):
+                  self.assertEqual(bundle({k:{"status":"failed"} for k in JOBS})["status"],"failed")
+          if __name__=="__main__":
+              unittest.main()
+          AI_TREND_TEST_INTEGRATE_PY
+          python3 -m unittest discover -p 'test_integrate.py' -v
+      - name: Read pinned public workflow code without credentials and collect review-only data
+        env:
+          GIT_TERMINAL_PROMPT: '0'
+        run: |
+          set -eu
+          work="$(mktemp -d)"
+          trap 'rm -rf "$work"' EXIT
+          git init -q "$work/repo"
+          git -C "$work/repo" -c credential.helper= -c protocol.file.allow=never fetch --no-tags --depth=1 https://github.com/a0024ons2/ai-trend.git 68313fd4ebaba965ed7b6cf4a25aadd0a4a75ddc
+          test "$(git -C "$work/repo" rev-parse FETCH_HEAD)" = "68313fd4ebaba965ed7b6cf4a25aadd0a4a75ddc"
+          python3 integrate.py "$work/repo" "$work/probe"
+          test -s "$work/probe/review-bundle.json"
