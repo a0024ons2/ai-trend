@@ -1,0 +1,45 @@
+name: Differential update probe
+on:
+  workflow_dispatch:
+permissions: {}
+jobs:
+  validate-update:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    steps:
+      - name: Fetch exact public revision without credentials
+        env:
+          SOURCE_SHA: ${{ github.sha }}
+        run: |
+          set -euo pipefail
+          base="$RUNNER_TEMP/ai-trend-diff"
+          mkdir "$base"
+          git init -q "$base/repo"
+          cd "$base/repo"
+          git fetch --no-tags --depth=1 https://github.com/a0024ons2/ai-trend.git "$SOURCE_SHA"
+          test "$(git rev-parse FETCH_HEAD)" = "$SOURCE_SHA"
+          git checkout --detach FETCH_HEAD
+      - name: Run backend tests
+        run: |
+          set -euo pipefail
+          cd "$RUNNER_TEMP/ai-trend-diff/repo"
+          python3 -m unittest discover -s tests -t . -v
+      - name: Build reviewed baseline
+        run: |
+          set -euo pipefail
+          cd "$RUNNER_TEMP/ai-trend-diff/repo"
+          python3 -m pipeline.reviewed_baseline "$RUNNER_TEMP/ai-trend-diff/baseline"
+      - name: Collect live public sources without inference
+        run: |
+          set -euo pipefail
+          cd "$RUNNER_TEMP/ai-trend-diff/repo"
+          python3 -m pipeline.collect "$RUNNER_TEMP/ai-trend-diff/review"
+      - name: Validate differential preview
+        run: |
+          set -euo pipefail
+          cd "$RUNNER_TEMP/ai-trend-diff/repo"
+          python3 -m pipeline.diff_update "$RUNNER_TEMP/ai-trend-diff/review" "$RUNNER_TEMP/ai-trend-diff/baseline/reviewed-baseline.json"
+      - name: Remove ephemeral data
+        if: always()
+        run: rm -rf -- "$RUNNER_TEMP/ai-trend-diff"
