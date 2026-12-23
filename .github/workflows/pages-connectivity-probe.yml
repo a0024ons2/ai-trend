@@ -1,0 +1,143 @@
+name: Pages connectivity probe
+on:
+  workflow_dispatch:
+permissions: {}
+concurrency:
+  group: ai-trend-pages
+  cancel-in-progress: false
+jobs:
+  build:
+    if: github.repository == 'a0024ons2/ai-trend' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Ensure this will not replace an existing production site
+        env:
+          PROBE_RUN_ID: ${{ github.run_id }}
+        run: |
+          set -euo pipefail
+          python3 - <<'PY'
+          import os
+          from urllib.request import Request, build_opener, HTTPRedirectHandler
+          from urllib.error import HTTPError
+          class NoRedirect(HTTPRedirectHandler):
+              def redirect_request(self,*args):
+                  return None
+          base="https://a0024ons2.github.io/ai-trend/"
+          def get(path):
+              req=Request(base+path+"?probe="+os.environ["PROBE_RUN_ID"],headers={"Cache-Control":"no-cache"})
+              try:
+                  with build_opener(NoRedirect()).open(req,timeout=20) as r:
+                      if r.status!=200:
+                          raise SystemExit("Unexpected Pages response")
+                      return r.read(4097)
+              except HTTPError as e:
+                  if e.code==404:return None
+                  raise SystemExit("Pages preflight HTTP "+str(e.code)) from None
+          if get("snapshot.json") is not None:
+              raise SystemExit("Existing snapshot detected: do not replace production")
+          if get("") is not None:
+              raise SystemExit("Existing Pages site detected: do not overwrite")
+          print("PAGES_PREFLIGHT_PASS empty_site")
+          PY
+      - name: Build only the two public connectivity files
+        env:
+          PROBE_SHA: ${{ github.sha }}
+          PROBE_RUN_ID: ${{ github.run_id }}
+        run: |
+          set -euo pipefail
+          python3 - <<'PY'
+          import os,json,re
+          from pathlib import Path
+          from datetime import datetime,timezone
+          sha=os.environ["PROBE_SHA"];run=os.environ["PROBE_RUN_ID"]
+          if not re.fullmatch(r"[0-9a-f]{40}",sha) or not re.fullmatch(r"[0-9]+",run):
+              raise SystemExit("Invalid public metadata")
+          target=Path(os.environ["RUNNER_TEMP"])/"ai-trend-pages-probe"
+          target.mkdir(exist_ok=False)
+          health={"mode":"connection_probe","production_data":False,
+                  "run_id":run,"revision":sha,
+                  "checked_at":datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")}
+          (target/"health.json").write_text(json.dumps(health,ensure_ascii=False,allow_nan=False),encoding="utf-8")
+          (target/"index.html").write_text("""<!doctype html>
+          <html lang="ja"><head><meta charset="utf-8">
+          <meta name="viewport" content="width=device-width,initial-scale=1">
+          <title>生成AIトレンド調査</title></head>
+          <body style="font-family:system-ui,sans-serif;max-width:42rem;margin:3rem auto;padding:0 1rem;line-height:1.7">
+          <h1>生成AIトレンド調査</h1>
+          <p>データ配信の接続確認ページです。本番データの公開はまだ開始していません。</p>
+          <p><a href="health.json">接続確認用JSON</a></p>
+          </body></html>""",encoding="utf-8")
+          assert sorted(p.name for p in target.iterdir())==["health.json","index.html"]
+          assert all(p.is_file() and not p.is_symlink() and p.stat().st_size<4096 for p in target.iterdir())
+          print("PAGES_BUILD_PASS files=2 production_data=false inference_api_calls=0")
+          PY
+      - name: Upload only the connectivity artifact
+        uses: actions/upload-pages-artifact@7b1f4a764d45c48632c6b24a0339c27f5614fb0b # v4
+        with:
+          path: ${{ runner.temp }}/ai-trend-pages-probe
+          retention-days: 1
+  deploy:
+    if: github.repository == 'a0024ons2/ai-trend' && github.ref == 'refs/heads/main'
+    needs: build
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      pages: write
+      id-token: write
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - name: Deploy the two connectivity files
+        id: deployment
+        uses: actions/deploy-pages@d6db90164ac5ed86f2b6aed7e0febac5b3c0c03e # v4
+  verify:
+    if: github.repository == 'a0024ons2/ai-trend' && github.ref == 'refs/heads/main'
+    needs: deploy
+    runs-on: ubuntu-latest
+    timeout-minutes: 6
+    steps:
+      - name: Verify public JSON without credentials
+        env:
+          PROBE_SHA: ${{ github.sha }}
+          PROBE_RUN_ID: ${{ github.run_id }}
+        run: |
+          set -euo pipefail
+          python3 - <<'PY'
+          import os,json,time
+          from datetime import datetime,timezone
+          from urllib.request import Request,build_opener,HTTPRedirectHandler
+          from urllib.error import HTTPError,URLError
+          class NoRedirect(HTTPRedirectHandler):
+              def redirect_request(self,*args):
+                  return None
+          base="https://a0024ons2.github.io/ai-trend/"
+          run=os.environ["PROBE_RUN_ID"]
+          sha=os.environ["PROBE_SHA"]
+          for attempt in range(8):
+              try:
+                  q="?probe="+run+"-"+str(attempt)
+                  req=Request(base+"health.json"+q,headers={"Cache-Control":"no-cache"})
+                  with build_opener(NoRedirect()).open(req,timeout=15) as r:
+                      if r.status!=200 or r.headers.get_content_type()!="application/json":
+                          raise ValueError("Unexpected response")
+                      raw=r.read(4097)
+                      if len(raw)>4096:raise ValueError("Too large")
+                  value=json.loads(raw)
+                  if set(value)!={"mode","production_data","run_id","revision","checked_at"} or value["mode"]!="connection_probe" or value["production_data"] is not False or value["run_id"]!=run or value["revision"]!=sha:
+                      raise ValueError("Incorrect deployment")
+                  checked=datetime.strptime(value["checked_at"],"%Y-%m-%dT%H:%M:%SZ").replace(tzinfo=timezone.utc)
+                  if checked>datetime.now(timezone.utc):raise ValueError("Future timestamp")
+                  try:
+                      with build_opener(NoRedirect()).open(Request(base+"snapshot.json"+q),timeout=15):
+                          raise SystemExit("Production snapshot unexpectedly exists")
+                  except HTTPError as e:
+                      if e.code!=404:raise
+                  print("PAGES_CONNECTIVITY_PASS status=200 production_data=false")
+                  print("PAGES_HEALTH_URL "+base+"health.json")
+                  break
+              except (HTTPError,URLError,TimeoutError,ValueError,TypeError,KeyError):
+                  if attempt==7:raise SystemExit("PAGES_VERIFY_TIMEOUT") from None
+                  time.sleep(20)
+          PY
