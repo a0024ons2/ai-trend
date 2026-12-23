@@ -1,0 +1,51 @@
+name: Snapshot adapter probe
+on:
+  workflow_dispatch:
+permissions: {}
+jobs:
+  validate-preview:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 50
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - name: Fetch exact public main revision without credentials
+        env:
+          SOURCE_SHA: ${{ github.sha }}
+        run: |
+          set -euo pipefail
+          base="$RUNNER_TEMP/ai-trend-adapter"
+          mkdir "$base"
+          git init -q "$base/repo"
+          cd "$base/repo"
+          git fetch --no-tags --depth=1 https://github.com/a0024ons2/ai-trend.git "$SOURCE_SHA"
+          test "$(git rev-parse FETCH_HEAD)" = "$SOURCE_SHA"
+          git checkout --detach FETCH_HEAD
+      - name: Run backend tests
+        run: |
+          set -euo pipefail
+          cd "$RUNNER_TEMP/ai-trend-adapter/repo"
+          python3 -m unittest discover -s tests -t . -v
+      - name: Collect public review candidates
+        run: |
+          set -euo pipefail
+          cd "$RUNNER_TEMP/ai-trend-adapter/repo"
+          python3 -m pipeline.collect "$RUNNER_TEMP/ai-trend-adapter/review"
+      - name: Enrich candidates within existing free-tier budget
+        env:
+          GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
+        run: |
+          set -euo pipefail
+          cd "$RUNNER_TEMP/ai-trend-adapter/repo"
+          python3 -m pipeline.enrich "$RUNNER_TEMP/ai-trend-adapter/review"
+      - name: Validate non-public snapshot preview
+        run: |
+          set -euo pipefail
+          cd "$RUNNER_TEMP/ai-trend-adapter/repo"
+          python3 -m pipeline.snapshot_adapter "$RUNNER_TEMP/ai-trend-adapter/review"
+      - name: Remove ephemeral data
+        if: always()
+        run: |
+          rm -rf -- "$RUNNER_TEMP/ai-trend-adapter"
