@@ -1,0 +1,360 @@
+name: AI Trend integration enrichment probe
+on:
+  workflow_dispatch:
+permissions: {}
+concurrency:
+  group: integration-enrichment-probe
+  cancel-in-progress: false
+jobs:
+  probe:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 50
+    steps:
+      - name: Prepare AI enrichment controller and run offline tests
+        run: |
+          set -eu
+          cat > bootstrap.py <<'AI_TREND_BOOTSTRAP_PY'
+          import hashlib
+          import subprocess
+          import sys
+          from pathlib import Path
+
+          COMMIT="c0b24f0f92dea2f67974819b76ece4facd3023d4"
+          BLOB="a4be83c4bc1bf5b50d7e6542e60107cd9efe36ef"
+          FILE=".github/workflows/integration-collection-probe.yml"
+          def extract(raw):
+              digest=hashlib.sha1(b"blob "+str(len(raw)).encode()+b"\0"+raw).hexdigest()
+              if digest!=BLOB: raise ValueError("integration workflow identity mismatch")
+              text=raw.decode("utf-8")
+              start="          cat > integrate.py <<'AI_TREND_INTEGRATE_PY'\n"
+              end="\n          AI_TREND_INTEGRATE_PY\n"
+              if text.count(start)!=1: raise ValueError("integration marker")
+              tail=text.split(start,1)[1]
+              if end not in tail: raise ValueError("integration marker end")
+              lines=tail.split(end,1)[0].split("\n")
+              if any(x and not x.startswith("          ") for x in lines): raise ValueError("indentation")
+              code="\n".join(x[10:] if x else "" for x in lines)+"\n"
+              compile(code,"integrate.py","exec")
+              return code
+          if __name__=="__main__":
+              repo=Path(sys.argv[1]);dest=Path(sys.argv[2])
+              raw=subprocess.check_output(["git","-C",str(repo),"show",COMMIT+":"+FILE],timeout=20)
+              dest.write_text(extract(raw),encoding="utf-8")
+          AI_TREND_BOOTSTRAP_PY
+          cat > enrich.py <<'AI_TREND_ENRICH_PY'
+          import hashlib
+          import importlib.util
+          import json
+          import os
+          import re
+          import sys
+          import time
+          from datetime import datetime,timezone
+          from pathlib import Path
+          from urllib.request import Request,build_opener,HTTPRedirectHandler
+          from urllib.error import HTTPError,URLError
+
+          MODEL="gemini-3.5-flash-lite"
+          ENDPOINT="https://generativelanguage.googleapis.com/v1beta/models/"+MODEL+":generateContent"
+          MAX_CALLS=8
+          MAX_OUTPUT=1000
+          MAX_INPUT_BYTES=30000
+          MIN_INTERVAL=5.0
+          CATEGORIES=("gpt","claude","gemini","copilot","llm_oss")
+          SERVICES=("chatgpt","claude","gemini","microsoft_copilot","github_copilot")
+          class NoRedirect(HTTPRedirectHandler):
+              def redirect_request(self,*args):
+                  return None
+          class StopAPI(Exception):
+              pass
+
+          class Budget:
+              def __init__(self):
+                  self.calls=0;self.input_bytes=0;self.last=None;self.stopped=None
+              def reserve(self,n,clock=time.monotonic,sleep=time.sleep):
+                  if self.stopped:
+                      raise StopAPI(self.stopped)
+                  if self.calls>=MAX_CALLS or self.input_bytes+n>MAX_INPUT_BYTES:
+                      self.stopped="budget_limit"
+                      raise StopAPI(self.stopped)
+                  if self.last is not None:
+                      sleep(max(0,MIN_INTERVAL-(clock()-self.last)))
+                  self.last=clock();self.calls+=1;self.input_bytes+=n
+
+          def load_module(path,name):
+              spec=importlib.util.spec_from_file_location(name,path)
+              module=importlib.util.module_from_spec(spec);spec.loader.exec_module(module)
+              return module
+          def load_pinned(root,group):
+              p=root/group
+              old=sys.modules.get("collect")
+              try:
+                  sys.modules["collect"]=load_module(p/"collect.py","collect")
+                  module=load_module(p/"summarize.py",group+"_summarize")
+                  if module.MODEL!=MODEL:
+                      raise ValueError("model mismatch")
+                  return module
+              finally:
+                  if old is None: sys.modules.pop("collect",None)
+                  else: sys.modules["collect"]=old
+
+          def request_batch(module,records,key,budget,kind):
+              keys=("id","category","title","excerpt","source") if kind=="news" else ("id","field","excerpt","mentioned_plans","clipped")
+              evidence=[{k:r[k] for k in keys} for r in records]
+              body={"systemInstruction":{"parts":[{"text":module.SYSTEM+" 要約は可能な範囲で80〜100文字に収め、簡潔にする。"}]},
+                    "contents":[{"role":"user","parts":[{"text":json.dumps(evidence,ensure_ascii=False)}]}],
+                    "generationConfig":{"maxOutputTokens":MAX_OUTPUT,"responseMimeType":"application/json","responseJsonSchema":module.SCHEMA}}
+              payload=json.dumps(body,ensure_ascii=False).encode("utf-8")
+              if not key or key.encode() in payload:
+                  budget.stopped="secret_missing_or_guard"
+                  raise StopAPI(budget.stopped)
+              budget.reserve(len(payload))
+              try:
+                  req=Request(ENDPOINT,data=payload,headers={"Content-Type":"application/json","x-goog-api-key":key},method="POST")
+                  with build_opener(NoRedirect()).open(req,timeout=60) as response:
+                      raw=response.read(131073)
+                  if len(raw)>131072 or key.encode() in raw:
+                      raise ValueError("response guard")
+                  candidates=json.loads(raw).get("candidates",[])
+                  if len(candidates)!=1 or candidates[0].get("finishReason")!="STOP":
+                      raise ValueError("completion")
+                  text="".join(p.get("text","") for p in candidates[0].get("content",{}).get("parts",[]) if not p.get("thought",False))
+                  validated=module.validate(json.loads(text),records)
+                  if key in json.dumps(validated,ensure_ascii=False):
+                      raise ValueError("secret guard")
+                  return validated
+              except HTTPError as exc:
+                  budget.stopped="http_"+str(exc.code)
+              except (URLError,TimeoutError,OSError,ValueError,TypeError,KeyError,AttributeError):
+                  budget.stopped="network_or_response_validation"
+              raise StopAPI(budget.stopped)
+
+          def records_from(bundle,kind):
+              section=bundle["sections"][kind]
+              if section.get("status") not in ("collected","partial"):
+                  return []
+              records=section["data"]["records"]
+              if not isinstance(records,list) or len(records)>35 or not all(isinstance(r,dict) for r in records):
+                  raise ValueError("record bounds")
+              ids=[r.get("id") for r in records]
+              if not all(isinstance(i,str) and re.fullmatch(r"[ne][1-9][0-9]{0,2}",i) for i in ids) or len(set(ids))!=len(ids):
+                  raise ValueError("record IDs")
+              return records
+
+          def news_plan(records):
+              groups={c:[] for c in CATEGORIES}
+              for r in records:
+                  if r["category"] not in groups: raise ValueError("category")
+                  groups[r["category"]].append(r)
+              for values in groups.values():
+                  values.sort(key=lambda r:(r["signals"]["tier"],r["published_at"]),reverse=True)
+              chosen=[]
+              # Give each of the five categories a chance before taking additional records.
+              while len(chosen)<20 and any(groups.values()):
+                  for cat in CATEGORIES:
+                      if groups[cat] and len(chosen)<20: chosen.append(groups[cat].pop(0))
+              return [chosen[n:n+4] for n in range(0,len(chosen),4)]
+
+          def feature_plan(records,day):
+              if any(r["service"] not in SERVICES for r in records): raise ValueError("service")
+              start=day.toordinal()%len(SERVICES)
+              order=SERVICES[start:]+SERVICES[:start]
+              batches=[[r for r in records if r["service"]==service] for service in order]
+              if any(len(b)>7 for b in batches): raise ValueError("feature bounds")
+              return [b[:4] for b in batches if b]
+
+          def numeric_news_guard(output,records):
+              lookup={r["id"]:r for r in records}
+              for row in output:
+                  src=lookup[row["id"]]
+                  nums=lambda s:set(re.findall(r"\d+(?:[.,]\d+)*",s))
+                  if nums(row["summary_ja"])-nums(src["title"]+" "+src["excerpt"]):
+                      row.update(decision="review",kind="uncertain",importance="low",relevant=False,
+                                 review_reason="numeric_guard",summary_ja="数値の裏付けを確認できないため、原文の確認が必要です。")
+              return output
+
+          def process(bundle,root,key,requester=request_batch,clock_date=None):
+              if bundle.get("publishable") is not False or bundle.get("integration_schema_version")!=1:
+                  raise ValueError("review-only bundle expected")
+              news=records_from(bundle,"news");features=records_from(bundle,"features")
+              news_module=load_pinned(root,"news");feature_module=load_pinned(root,"features")
+              budget=Budget();out={"news":[],"features":[]}
+              if not key:
+                  budget.stopped="secret_missing"
+              day=clock_date or datetime.now(timezone.utc).date()
+              plans=(("news",news_module,news_plan(news)),("features",feature_module,feature_plan(features,day)))
+              for kind,module,batches in plans:
+                  for batch in batches:
+                      if budget.stopped: break
+                      try:
+                          rows=requester(module,batch,key,budget,kind)
+                          if kind=="news": rows=numeric_news_guard(rows,batch)
+                          out[kind].extend(rows)
+                      except StopAPI: break
+                      except (ValueError,TypeError,KeyError,AttributeError):
+                          budget.stopped="batch_input_or_validation"
+                          break
+              # Use existing tested 24h/7d selector. All entries remain review candidates.
+              as_of=bundle["sections"]["news"].get("data",{}).get("as_of")
+              selection={"daily":[],"weekly":[],"widget":{}}
+              if as_of and out["news"]:
+                  selection=news_module.select(out["news"],datetime.fromisoformat(as_of))
+              processed={k:{r["id"] for r in v} for k,v in out.items()}
+              coverage={k:{"input":len(v),"processed":len(processed[k]),"unprocessed":len(v)-len(processed[k]),
+                           "pending_ids":[r["id"] for r in v if r["id"] not in processed[k]]}
+                        for k,v in (("news",news),("features",features))}
+              widget={c:selection["widget"].get(c,{}).get("id") for c in CATEGORIES}
+              selection_ids={"daily_ids":[r["id"] for r in selection["daily"]],
+                             "weekly_ids":[r["id"] for r in selection["weekly"]],"widget_ids":widget}
+              result={"status":"review_required","publishable":False,"model":MODEL,
+                      "attempted_api_calls":budget.calls,"request_bytes":budget.input_bytes,
+                      "max_output_tokens_per_request":MAX_OUTPUT,"stop_reason":budget.stopped,
+                      "coverage":coverage,"news_review":out["news"],"feature_review":out["features"],"selection":selection_ids,
+                      "news_category_coverage":{c:{"input":sum(r["category"]==c for r in news),
+                                                   "processed":sum(r["category"]==c for r in out["news"])} for c in CATEGORIES},
+                      "feature_service_coverage":{s:{"input":sum(r["service"]==s for r in features),
+                                                    "processed":sum(r["service"]==s for r in out["features"])} for s in SERVICES}}
+              if key and key in json.dumps(result,ensure_ascii=False):
+                  raise ValueError("secret guard")
+              return result
+
+          def main():
+              root=Path(sys.argv[1]).resolve()
+              key=os.environ.pop("GEMINI_API_KEY",None)
+              p=root/"review-bundle.json"
+              if p.stat().st_size>20_000_000: raise SystemExit("ENRICH_INPUT_BOUNDS")
+              bundle=json.loads(p.read_text(encoding="utf-8"))
+              r=process(bundle,root,key)
+              # Keep collected candidates intact even when inference is stopped or deferred.
+              bundle["enrichment"]=r
+              (root/"enriched-review-bundle.json").write_text(json.dumps(bundle,ensure_ascii=True,allow_nan=False),encoding="utf-8")
+              print("ENRICH_COVERAGE "+json.dumps(r["coverage"],sort_keys=True))
+              print("ENRICH_NEWS_CATEGORIES "+json.dumps(r["news_category_coverage"],sort_keys=True))
+              print("ENRICH_FEATURE_SERVICES "+json.dumps(r["feature_service_coverage"],sort_keys=True))
+              print("ENRICH_SELECTION_COUNTS "+json.dumps({"daily":len(r["selection"]["daily_ids"]),"weekly":len(r["selection"]["weekly_ids"]),"widget":sum(v is not None for v in r["selection"]["widget_ids"].values()),"review_pending":sum(x["decision"]=="review" for x in r["news_review"])}))
+              print("ENRICH_API_USAGE "+json.dumps({"attempts":r["attempted_api_calls"],"request_bytes":r["request_bytes"],"stop_reason":r["stop_reason"],"max_output_tokens_per_request":MAX_OUTPUT}))
+              print("PUBLISHABLE false")
+              print("ENRICH_POC_PASS" if all(c["unprocessed"]==0 for c in r["coverage"].values()) and not r["stop_reason"] else "ENRICH_POC_PARTIAL")
+              if not r["news_review"] and not r["feature_review"] and r["stop_reason"] not in (None,"budget_limit"):
+                  raise SystemExit("ENRICH_NO_VALID_AI_RESULTS")
+
+          if __name__=="__main__":
+              main()
+          AI_TREND_ENRICH_PY
+          cat > test_enrich.py <<'AI_TREND_TEST_ENRICH_PY'
+          import unittest
+          from datetime import date
+          from pathlib import Path
+          from unittest.mock import patch
+          from types import SimpleNamespace
+          import enrich
+          from enrich import Budget,StopAPI,news_plan,feature_plan,numeric_news_guard,process,CATEGORIES,SERVICES
+
+          def n(i,cat):
+              return {"id":"n"+str(i),"category":cat,"signals":{"tier":2},"published_at":"2026-12-22T12:00:00+00:00","title":"Example 4","excerpt":"release","source":"source"}
+          def f(i,svc):
+              return {"id":"e"+str(i),"service":svc}
+          def bundle(news,features):
+              return {"publishable":False,"integration_schema_version":1,"sections":{
+                  "news":{"status":"collected","data":{"records":news,"as_of":"2026-12-23T00:00:00+00:00"}},
+                  "features":{"status":"collected","data":{"records":features}}}}
+          def fake_request(module,records,key,budget,kind):
+              budget.reserve(100,clock=lambda:0,sleep=lambda _:None)
+              if kind=="news":
+                  return [dict(r,summary_ja="更新を発表",decision="include",importance="high",relevant=True) for r in records]
+              return [dict(r,summary_ja="機能の記載あり",status="review_required") for r in records]
+          def fake_select(rows,_):
+              return {"daily":rows[:10],"weekly":rows[:5],"widget":{r["category"]:r for r in rows}}
+          class EnrichTest(unittest.TestCase):
+              def test_budget(self):
+                  b=Budget()
+                  for _ in range(8): b.reserve(100,clock=lambda:0,sleep=lambda _:None)
+                  with self.assertRaises(StopAPI): b.reserve(100)
+                  self.assertEqual(b.calls,8)
+              def test_bytes(self):
+                  b=Budget();b.reserve(29999)
+                  with self.assertRaises(StopAPI): b.reserve(2)
+                  self.assertEqual(b.calls,1)
+              def test_spacing(self):
+                  b=Budget();s=[]
+                  b.reserve(1,clock=lambda:0,sleep=s.append)
+                  b.reserve(1,clock=lambda:1,sleep=s.append)
+                  self.assertEqual(s,[4.0])
+              def test_news_plan(self):
+                  rows=[n(i+1,CATEGORIES[i%5]) for i in range(30)]
+                  batches=news_plan(rows)
+                  self.assertEqual([len(b) for b in batches],[4]*5)
+                  self.assertEqual(set(r["category"] for r in batches[0]+batches[1]),set(CATEGORIES))
+              def test_features_bounded(self):
+                  rows=[f(i+1,SERVICES[i%5]) for i in range(35)]
+                  batches=feature_plan(rows,date(2026,12,23))
+                  self.assertEqual([len(b) for b in batches],[4]*5)
+                  self.assertEqual(len({b[0]["service"] for b in batches}),5)
+              def test_guard(self):
+                  r=n(1,"gpt")
+                  out=numeric_news_guard([{"id":"n1","summary_ja":"5を発表","decision":"include"}],[r])
+                  self.assertEqual(out[0]["decision"],"review")
+              def test_guard_valid(self):
+                  r=n(1,"gpt")
+                  out=numeric_news_guard([{"id":"n1","summary_ja":"4を発表","decision":"include"}],[r])
+                  self.assertEqual(out[0]["decision"],"include")
+              @patch("enrich.load_pinned",return_value=SimpleNamespace(select=fake_select))
+              def test_coverage(self,_):
+                  news=[n(i+1,CATEGORIES[i%5]) for i in range(25)]
+                  features=[f(i+1,SERVICES[i%5]) for i in range(30)]
+                  out=process(bundle(news,features),Path("."),"synth-key",requester=fake_request,clock_date=date(2026,12,23))
+                  self.assertEqual(out["attempted_api_calls"],8)
+                  self.assertEqual(out["coverage"]["news"]["processed"],20)
+                  self.assertEqual(out["coverage"]["features"]["processed"],12)
+                  self.assertEqual(len(out["selection"]["daily_ids"]),10)
+                  self.assertEqual(len(out["selection"]["weekly_ids"]),5)
+                  self.assertFalse(out["publishable"])
+              @patch("enrich.load_pinned",return_value=SimpleNamespace(select=fake_select))
+              def test_failure_preserves(self,_):
+                  def stop(module,records,key,budget,kind):
+                      if budget.calls:
+                          budget.reserve(100,clock=lambda:0,sleep=lambda _:None)
+                          budget.stopped="http_429";raise StopAPI("http_429")
+                      return fake_request(module,records,key,budget,kind)
+                  out=process(bundle([n(i+1,"gpt") for i in range(8)],[f(1,"claude")]),Path("."),"synth-key",requester=stop)
+                  self.assertEqual(out["attempted_api_calls"],2)
+                  self.assertEqual(out["coverage"]["news"]["processed"],4)
+                  self.assertEqual(out["coverage"]["features"]["processed"],0)
+              @patch("enrich.load_pinned",return_value=SimpleNamespace(select=fake_select))
+              def test_no_secret(self,_):
+                  out=process(bundle([n(1,"gpt")],[]),Path("."),None,requester=lambda *_:self.fail("called"))
+                  self.assertEqual(out["attempted_api_calls"],0)
+              def test_bad_input(self):
+                  with self.assertRaises(ValueError): process({"publishable":True},Path("."),None)
+              def test_model_constant(self):
+                  self.assertEqual(enrich.MODEL,"gemini-3.5-flash-lite")
+                  self.assertEqual(enrich.MAX_CALLS*enrich.MAX_OUTPUT,8000)
+          if __name__=="__main__":
+              unittest.main()
+          AI_TREND_TEST_ENRICH_PY
+          python3 -m unittest discover -p 'test_enrich.py' -v
+      - name: Collect review-only data using pinned verified workflow code
+        env:
+          GIT_TERMINAL_PROMPT: '0'
+        run: |
+          set -eu
+          work="$RUNNER_TEMP/ai-trend-enrichment"
+          mkdir "$work"
+          git init -q "$work/repo"
+          git -C "$work/repo" -c credential.helper= -c protocol.file.allow=never fetch --no-tags --depth=1 https://github.com/a0024ons2/ai-trend.git c0b24f0f92dea2f67974819b76ece4facd3023d4 68313fd4ebaba965ed7b6cf4a25aadd0a4a75ddc
+          python3 bootstrap.py "$work/repo" "$work/integrate.py"
+          python3 "$work/integrate.py" "$work/repo" "$work/probe"
+          test -s "$work/probe/review-bundle.json"
+      - name: Enrich bounded news and feature candidates with the free model
+        env:
+          GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
+        run: |
+          set -eu
+          python3 enrich.py "$RUNNER_TEMP/ai-trend-enrichment/probe"
+          test -s "$RUNNER_TEMP/ai-trend-enrichment/probe/enriched-review-bundle.json"
+      - name: Remove temporary candidate data
+        if: always()
+        run: |
+          set -eu
+          rm -rf "$RUNNER_TEMP/ai-trend-enrichment"
