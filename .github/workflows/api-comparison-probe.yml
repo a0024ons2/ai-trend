@@ -1,0 +1,531 @@
+name: AI Trend API comparison probe
+on:
+  workflow_dispatch:
+permissions: {}
+concurrency:
+  group: api-comparison-probe
+  cancel-in-progress: false
+jobs:
+  probe:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - name: Prepare API document parsers and test offline
+        run: |
+          set -eu
+          cat > collect.py <<'AI_TREND_TRANSPORT_PY'
+          import hashlib
+          import json
+          import re
+          import time
+          import unicodedata
+          from datetime import datetime, timezone
+          from decimal import Decimal, InvalidOperation
+          from html.parser import HTMLParser
+          from urllib.request import Request, build_opener, HTTPRedirectHandler
+          from urllib.error import HTTPError, URLError
+          from urllib.robotparser import RobotFileParser
+          from urllib.parse import urlsplit, urljoin, parse_qsl
+
+          # URLs are fixed; do not fetch links from page content.
+          SOURCES=(
+              ("openai_pricing","openai","price","https://developers.openai.com/api/docs/pricing.md"),
+              ("openai_limits","openai","limits","https://developers.openai.com/api/docs/guides/rate-limits.md"),
+              ("claude_pricing","claude","price","https://platform.claude.com/docs/en/about-claude/pricing.md"),
+              ("claude_limits","claude","limits","https://platform.claude.com/docs/en/api/rate-limits.md"),
+              ("gemini_pricing","gemini","price","https://aistudio.google.com/docs/pricing.md"),
+              ("gemini_limits","gemini","limits","https://aistudio.google.com/docs/rate-limits.md"),
+              ("microsoft_api","microsoft_copilot","license","https://learn.microsoft.com/en-us/microsoft-365-copilot/extensibility/copilot-apis-overview"),
+              ("github_copilot_metrics","github_copilot","management","https://docs.github.com/en/rest/copilot/copilot-usage-metrics"),
+              ("github_models","github_models","separate_product","https://docs.github.com/en/github-models"),
+          )
+          AGENT = "AITrendSourceProbe/0.1"
+          MAX_BYTES = 3_000_000
+          MAX_BLOCKS = 8000
+
+          class NoRedirect(HTTPRedirectHandler):
+              def redirect_request(self, req, fp, code, msg, headers, newurl):
+                  return None
+
+          OPENER = build_opener(NoRedirect())
+
+          # Explicit host + path policies. Redirects to authentication, unrelated pages or other hosts stop.
+          POLICY = {
+              "openai_pricing":{"developers.openai.com":r"/api/docs/pricing(?:\.md)?/?"},
+              "openai_limits":{"developers.openai.com":r"/api/docs/guides/rate-limits(?:\.md)?/?"},
+              "claude_pricing":{"platform.claude.com":r"/docs/en/about-claude/pricing(?:\.md)?/?"},
+              "claude_limits":{"platform.claude.com":r"/docs/en/api/rate-limits(?:\.md)?/?"},
+              "gemini_pricing":{"aistudio.google.com":r"/docs/pricing(?:\.md)?/?","ai.google.dev":r"/gemini-api/docs/pricing(?:\.md)?/?"},
+              "gemini_limits":{"aistudio.google.com":r"/docs/rate-limits(?:\.md)?/?","ai.google.dev":r"/gemini-api/docs/rate-limits(?:\.md)?/?"},
+              "microsoft_api":{"learn.microsoft.com":r"/(?:en-us|ja-jp)/microsoft-365(?:-copilot|/copilot)/extensibility/copilot-apis-overview/?"},
+              "github_copilot_metrics":{"docs.github.com":r"/en/rest/copilot/copilot-usage-metrics/?"},
+              "github_models":{"docs.github.com":r"/en/github-models/?"},
+          }
+          MAX_REDIRECTS = 3
+          REDIRECTS = {301,302,303,307,308}
+          SAFE_QUERY = {"hl","lang","locale"}
+
+          class FetchBlocked(ValueError):
+              pass
+
+          def validate_url(source_id, url, robots=False):
+              p = urlsplit(url)
+              host_rules = POLICY[source_id]
+              if p.scheme != "https" or p.hostname not in host_rules or p.username or p.password or p.port not in (None,443) or p.fragment:
+                  raise FetchBlocked("redirect_blocked")
+              if any(ord(c)<32 or ord(c)==127 for c in url) or len(url)>1500 or "\\" in url:
+                  raise FetchBlocked("redirect_blocked")
+              if robots:
+                  if p.path != "/robots.txt" or p.query:
+                      raise FetchBlocked("robots_redirect_blocked")
+              else:
+                  if not re.fullmatch(host_rules[p.hostname],p.path,re.I):
+                      raise FetchBlocked("redirect_path_blocked")
+                  for k,v in parse_qsl(p.query,keep_blank_values=True):
+                      if k not in SAFE_QUERY or not re.fullmatch(r"[A-Za-z-]{1,12}",v):
+                          raise FetchBlocked("redirect_query_blocked")
+              return url
+
+          def get(url,max_bytes):
+              req=Request(url,headers={"User-Agent":AGENT,"Accept-Language":"ja,en;q=0.8"})
+              with OPENER.open(req,timeout=20) as response:
+                  b=response.read(max_bytes+1)
+                  if response.status!=200 or len(b)>max_bytes:
+                      raise ValueError("response bounds")
+                  return b,response.headers.get_content_type()
+
+          def fetch_chain(source_id,url,max_bytes,robots=False,check_robots=None,requester=get):
+              current=url
+              seen=set()
+              for hops in range(MAX_REDIRECTS+1):
+                  validate_url(source_id,current,robots)
+                  if current in seen:
+                      raise FetchBlocked("redirect_loop")
+                  seen.add(current)
+                  if not robots and check_robots is not None and not check_robots(source_id,current):
+                      raise FetchBlocked("robots_disallowed")
+                  try:
+                      data,mime=requester(current,max_bytes)
+                      return data,mime,current,hops
+                  except HTTPError as exc:
+                      if exc.code not in REDIRECTS:
+                          raise
+                      if hops==MAX_REDIRECTS:
+                          raise FetchBlocked("redirect_limit")
+                      target=exc.headers.get("Location")
+                      if not target:
+                          raise FetchBlocked("redirect_missing_location")
+                      current=urljoin(current,target)
+              raise FetchBlocked("redirect_limit")
+
+          ROBOTS_CACHE={}
+          def allowed(source_id,url):
+              host=urlsplit(url).hostname
+              key=(source_id,host)
+              if key not in ROBOTS_CACHE:
+                  try:
+                      data,mime,_,_=fetch_chain(source_id,"https://"+host+"/robots.txt",256000,robots=True)
+                  except HTTPError as exc:
+                      if exc.code in (404,410):
+                          ROBOTS_CACHE[key]=None
+                          return True
+                      raise
+                  if mime not in ("text/plain","application/octet-stream") or data.lstrip().startswith(b"<"):
+                      raise FetchBlocked("robots_format")
+                  parser=RobotFileParser()
+                  parser.parse(data.decode("utf-8-sig").splitlines())
+                  ROBOTS_CACHE[key]=parser
+              parser=ROBOTS_CACHE[key]
+              return parser is None or parser.can_fetch(AGENT,url)
+
+          def norm(s):
+              return " ".join(unicodedata.normalize("NFKC", s).split())
+
+          class VisibleBlocks(HTMLParser):
+              # Flush at structural boundaries, but preserve inline currency/amount/billing labels.
+              BLOCK = set("h1 h2 h3 h4 h5 h6 p li td th tr div section article br main".split())
+              SKIP = set("script style noscript template svg nav footer".split())
+              def __init__(self):
+                  super().__init__(convert_charrefs=True)
+                  self.parts, self.blocks, self.hidden = [], [], []
+              def flush(self):
+                  value = norm(" ".join(self.parts))
+                  self.parts.clear()
+                  if value:
+                      if len(self.blocks) >= MAX_BLOCKS:
+                          raise ValueError("block limit")
+                      self.blocks.append(value)
+              def handle_starttag(self, tag, attrs):
+                  if self.hidden:
+                      if tag == self.hidden[-1]:
+                          self.hidden.append(tag)
+                      return
+                  attrs = dict(attrs)
+                  style = (attrs.get("style") or "").replace(" ","").casefold()
+                  hidden = ("hidden" in attrs or attrs.get("aria-hidden") == "true" or
+                            "display:none" in style or "visibility:hidden" in style)
+                  if tag in self.SKIP or hidden:
+                      self.flush()
+                      if tag not in {"area","base","br","col","embed","hr","img","input","link","meta","param","source","track","wbr"}:
+                          self.hidden.append(tag)
+                      return
+                  if tag in self.BLOCK:
+                      self.flush()
+              def handle_endtag(self, tag):
+                  if self.hidden:
+                      if tag == self.hidden[-1]:
+                          self.hidden.pop()
+                      return
+                  if tag in self.BLOCK:
+                      self.flush()
+              def handle_data(self, data):
+                  if not self.hidden:
+                      self.parts.append(data)
+              def finish(self):
+                  self.flush()
+                  return self.blocks
+
+          def parse_html(raw):
+              parser = VisibleBlocks()
+              parser.feed(raw.decode("utf-8-sig"))
+              parser.close()
+              return parser.finish()
+
+          AI_TREND_TRANSPORT_PY
+          cat > extract.py <<'AI_TREND_API_EXTRACT_PY'
+          import json
+          import hashlib
+          import re
+          import time
+          from datetime import datetime,timezone
+          from decimal import Decimal
+          from html.parser import HTMLParser
+          from urllib.error import HTTPError,URLError
+          from collect import SOURCES,MAX_BYTES,fetch_chain,allowed,FetchBlocked,parse_html,norm
+
+          # Explicit bounded PoC model coverage, no claim these are the latest or exhaustive.
+          OPENAI_TARGET={"gpt-6.3-astra","gpt-6.2-sol","gpt-6-luna"}
+          CLAUDE_TARGET={"Claude Fable 5.2","Claude Opus 5.6","Claude Sonnet 5.6","Claude Haiku 5.5"}
+          GEMINI_TARGET={"gemini-4-neon","gemini-4-hydrogen","gemini-3.5-flash-lite"}
+          MONEY=re.compile(r"\$(\d+(?:,\d{3})*(?:\.\d+)?)")
+          def digest(s):
+              return hashlib.sha256(s.encode()).hexdigest()
+          def amount(cell,unit_required=False):
+              # Do not turn '-' / free text into a number, or choose between multiple monetary values.
+              cell=norm(cell)
+              m=re.fullmatch(r"\$(\d+(?:,\d{3})*(?:\.\d+)?)(?:\s*/\s*MTok)?",cell,re.I)
+              if not m or (unit_required and not re.search(r"/\s*MTok$",cell,re.I)):
+                  return None
+              return format(Decimal(m.group(1).replace(",","")),"f")
+
+          def table_cells(line):
+              if not line.strip().startswith("|") or not line.strip().endswith("|"):
+                  return []
+              return [norm(c) for c in line.strip().strip("|").split("|")]
+
+          def markdown_tables(text):
+              lines=text.splitlines()
+              for i,line in enumerate(lines[:-1]):
+                  header=table_cells(line)
+                  separator=table_cells(lines[i+1])
+                  if not header or len(header)!=len(separator) or not all(re.fullmatch(r":?-{3,}:?",c) for c in separator):
+                      continue
+                  rows=[]
+                  for row in lines[i+2:]:
+                      cells=table_cells(row)
+                      if not cells:
+                          break
+                      if len(cells)==len(header):
+                          rows.append(cells)
+                  heading=next((norm(x.lstrip("#")) for x in reversed(lines[max(0,i-30):i]) if x.startswith("### ")), "")
+                  before="\n".join(lines[max(0,i-80):i])
+                  yield header,rows,heading,before
+
+          def candidate(provider,model,context,service_tier,metric,value,currency,evidence,qualifier=""):
+              return {"provider":provider,"model":model,"context":context,"service_tier":service_tier,
+                      "metric":metric,"amount":value,"currency":currency,"unit":"per_1m_tokens",
+                      "qualifier":qualifier,"status":"review_required","evidence_hash":digest(evidence)}
+
+          def openai_prices(text):
+              out=[]
+              for header,rows,heading,before in markdown_tables(text):
+                  h=[x.casefold() for x in header]
+                  if heading.casefold()!="standard pricing data" or h[0]!="model" or not re.search(r"prices per\s+1m tokens",before,re.I):
+                      continue
+                  # Do not accidentally select Batch, Fast or Ultrafast rows.
+                  currency="USD" if re.search(r"\bUSD\b|U\.S\. dollars",before,re.I) else "dollar_unspecified"
+                  for row in rows:
+                      if row[0] not in OPENAI_TARGET:
+                          continue
+                      for context in ("short","long"):
+                          for metric,label in (("input","input"),("output","output"),("cached_input","cached input")):
+                              column=context+" context "+label
+                              if column not in h:
+                                  continue
+                              v=amount(row[h.index(column)])
+                              if v is not None:
+                                  out.append(candidate("openai",row[0],context,"standard",metric,v,currency,"|".join(header+row)))
+              return out
+
+          def claude_prices(text):
+              out=[]
+              usd=bool(re.search(r"all prices are in USD",text,re.I))
+              for header,rows,heading,before in markdown_tables(text):
+                  h=[x.casefold() for x in header]
+                  if h[0]!="model" or "base input tokens" not in h or "output tokens" not in h:
+                      continue
+                  for row in rows:
+                      if row[0] not in CLAUDE_TARGET:
+                          continue
+                      for metric,label in (("input","base input tokens"),("output","output tokens"),("cached_input","cache hits and refreshes")):
+                          if label not in h:
+                              continue
+                          cell=row[h.index(label)]
+                          # Footnotes are intentionally not stripped; unknown qualification stays unparsed.
+                          v=amount(cell,unit_required=True)
+                          if v is not None:
+                              out.append(candidate("claude",row[0],"unspecified","base",metric,v,"USD" if usd else "dollar_unspecified","|".join(header+row)))
+                  # Base pricing table only; do not accept a subsequent batch/discount table.
+                  break
+              return out
+
+          class Rows(HTMLParser):
+              def __init__(self):
+                  super().__init__(convert_charrefs=True)
+                  self.rows=[];self.row=None;self.cell=None
+              def handle_starttag(self,tag,attrs):
+                  if tag=="tr":
+                      self.row=[]
+                  elif tag in ("th","td") and self.row is not None:
+                      self.cell=[]
+              def handle_endtag(self,tag):
+                  if tag in ("th","td") and self.cell is not None and self.row is not None:
+                      self.row.append(norm(" ".join(self.cell)));self.cell=None
+                  elif tag=="tr" and self.row is not None:
+                      self.rows.append(self.row);self.row=None
+              def handle_data(self,data):
+                  if self.cell is not None:
+                      self.cell.append(data)
+
+          def gemini_prices(text):
+              out=[]
+              sections=re.split(r"(?m)^##\s+",text)
+              for section in sections[1:]:
+                  heading=section.splitlines()[0]
+                  ident=re.search(r"\{#([a-z0-9.-]+)\}",heading)
+                  if not ident or ident.group(1) not in GEMINI_TARGET:
+                      continue
+                  model=ident.group(1)
+                  standard=re.search(r"(?m)^\s*Standard\s*$",section)
+                  if not standard:
+                      continue
+                  tail=section[standard.end():]
+                  table=re.search(r"<table>.*?</table>",tail,re.S|re.I)
+                  if not table or len(tail[:table.start()].strip())>100:
+                      continue
+                  parser=Rows();parser.feed(table.group(0));parser.close()
+                  if not parser.rows or len(parser.rows[0])!=3:
+                      continue
+                  header=parser.rows[0]
+                  if header[0].casefold()!="feature" or header[1].casefold()!="free tier" or not re.search(r"paid tier,\s*per 1m tokens in USD",header[2],re.I):
+                      continue
+                  for row in parser.rows[1:]:
+                      if len(row)!=3:
+                          continue
+                      label,free,paid=row
+                      field="input" if label.casefold()=="input price" else "output" if re.fullmatch(r"output price(?: \(including thinking tokens\))?",label,re.I) else None
+                      if field is None:
+                          continue
+                      free_state="free_of_charge" if free.casefold()=="free of charge" else "not_available" if free.casefold()=="not available" else "unverified"
+                      m=re.fullmatch(r"\$(\d+(?:\.\d+)?)(?:\s*\((text(?:\s*/\s*(?:image|video|audio))*)\))?",paid,re.I)
+                      if m:
+                          out.append(candidate("gemini",model,"unspecified","standard",field,format(Decimal(m.group(1)),"f"),"USD","|".join(header+row),
+                                               ("thinking_tokens_included" if "thinking" in label.lower() else m.group(2) or "unspecified")))
+                      out.append({"provider":"gemini","model":model,"service_tier":"free","metric":field,
+                                  "free_state":free_state,"account_quota":"unverified","status":"review_required","evidence_hash":digest("|".join(header+row))})
+              return out
+
+          # Public document signals are proof-of-mention only. Never convert examples, spend caps, account tiers,
+          # or subscription credits into an account's actual RPM/RPD or a guaranteed zero-cost quota.
+          CONDITIONS={
+              "rpm":r"\bRPM\b|requests per minute",
+              "tpm":r"\b(?:TPM|ITPM|OTPM)\b|tokens per minute",
+              "rpd":r"\bRPD\b|requests per day",
+              "free_tier":r"\bfree tier\b|\bfree of charge\b",
+              "usage_tier":r"\busage tiers?\b",
+              "account_specific":r"\b(?:per project|per organization|per account|your (?:active )?rate limits|your usage tier|your account)\b",
+              "billing_or_credits":r"\b(?:billing|credit purchases|usage credits|prepaid|pay.as.you.go)\b",
+              "license_required":r"\blicen[cs]e\b.{0,50}\brequired\b|\brequire[sd]?\b.{0,50}\blicen[cs]e\b",
+              "management_metrics":r"\b(?:usage metrics|usage reports|usage statistics)\b",
+              "retired_service":r"\bgithub models\b.{0,80}\b(?:retired|no longer available)\b",
+          }
+          def condition_signals(blocks):
+              result=[]
+              for kind,pattern in CONDITIONS.items():
+                  found=next((b for b in blocks if 8<=len(b)<=1400 and re.search(pattern,b,re.I)),None)
+                  if found:
+                      result.append({"kind":kind,"status":"mention_only","evidence_hash":digest(found)})
+              return result
+
+          def read_doc(raw,mime):
+              if mime in ("text/plain","text/markdown","text/x-markdown"):
+                  text=raw.decode("utf-8-sig")
+                  if len(text.splitlines())>40000:
+                      raise ValueError("markdown bounds")
+                  return text,[norm(l) for l in text.splitlines() if norm(l)],"markdown"
+              if mime in ("text/html","application/xhtml+xml"):
+                  return "",parse_html(raw),"html"
+              raise ValueError("unexpected mime")
+
+          def inspect(raw,mime,source,final,hops):
+              sid,provider,kind,url=source
+              text,blocks,form=read_doc(raw,mime)
+              if not blocks:
+                  raise ValueError("no content")
+              price=[]
+              if kind=="price" and form=="markdown":
+                  price={"openai":openai_prices,"claude":claude_prices,"gemini":gemini_prices}[provider](text)
+              conditions=condition_signals(blocks)
+              # A flat HTML page lacks the explicit table structure required by the model-price extractor.
+              coverage="price_candidates" if price else ("price_unverified" if kind=="price" else "conditions_candidates" if conditions else "conditions_unverified")
+              return {"source":sid,"provider":provider,"kind":kind,"url":url,"final_url":final,"redirects":hops,
+                      "status":"fetched","checked_at":datetime.now(timezone.utc).isoformat(),"format":form,
+                      "document_hash":digest("\n".join(blocks)),"blocks":len(blocks),"price_candidates":price,
+                      "condition_candidates":conditions,"coverage":coverage,"account_quota":"unverified"}
+
+          def main():
+              results=[]
+              for source in SOURCES:
+                  sid,provider,kind,url=source
+                  row={"source":sid,"provider":provider,"kind":kind,"url":url,"status":"unavailable"}
+                  try:
+                      time.sleep(1)
+                      raw,mime,final,hops=fetch_chain(sid,url,MAX_BYTES,check_robots=allowed)
+                      row=inspect(raw,mime,source,final,hops)
+                  except FetchBlocked as exc:
+                      row["status"]=str(exc)
+                  except HTTPError as exc:
+                      row["status"]="http_"+str(exc.code)
+                  except (URLError,TimeoutError,ValueError,UnicodeError):
+                      pass
+                  results.append(row)
+                  print("API_SOURCE "+json.dumps({k:v for k,v in row.items() if k not in ("price_candidates","condition_candidates")},ensure_ascii=False))
+                  for item in row.get("price_candidates",[]):
+                      print("API_PRICE_CANDIDATE "+json.dumps(dict(item,source=sid),ensure_ascii=False))
+                  for item in row.get("condition_candidates",[]):
+                      print("API_CONDITION "+json.dumps(dict(item,source=sid),ensure_ascii=False))
+              fetched=sum(r["status"]=="fetched" for r in results)
+              if not fetched:
+                  raise SystemExit("FAIL: all sources unavailable")
+              with open("api-probe-result.json","w",encoding="utf-8") as f:
+                  json.dump({"status":"review_required","results":results},f,ensure_ascii=False)
+              print("API_DOC_POC_PASS",fetched,sum(len(r.get("price_candidates",[])) for r in results),sum(len(r.get("condition_candidates",[])) for r in results))
+              print("INFERENCE_API_CALLS 0")
+          if __name__=="__main__":
+              main()
+          AI_TREND_API_EXTRACT_PY
+          cat > test_api.py <<'AI_TREND_API_TEST_PY'
+          import unittest
+          from extract import openai_prices,claude_prices,gemini_prices,condition_signals,inspect,amount
+          from collect import SOURCES,validate_url,FetchBlocked
+
+          OAI="""# Pricing
+          Prices per 1M tokens.
+          ### Standard pricing data
+          | Model | Short context input | Short context output | Short context cached input | Long context input | Long context output |
+          | --- | --- | --- | --- | --- | --- |
+          | gpt-6.2-sol | $2.03 | $9.99 | $0.12 | $4.03 | $15.01 |
+          ### Fast pricing data
+          | Model | Short context input | Short context output | Short context cached input | Long context input | Long context output |
+          | --- | --- | --- | --- | --- | --- |
+          | gpt-6.2-sol | $99 | $99 | $99 | $99 | $99 |
+          """
+          CLAUDE="""All prices are in USD.
+          ## Model pricing
+          | Model | Base input tokens | 5m cache writes | Cache hits and refreshes | Output tokens |
+          | :--- | :--- | :--- | :--- | :--- |
+          | Claude Opus 5.6 | $3.33 / MTok | $4 / MTok | $0.2 / MTok<sup>1</sup> | $9.99 / MTok |
+          """
+          GEMINI="""## Gemini 3.5 Flash-Lite {#gemini-3.5-flash-lite}
+          Standard
+          <table><thead><tr><th>Feature</th><th>Free Tier</th><th>Paid Tier, per 1M tokens in USD</th></tr></thead>
+          <tbody><tr><th>Input price</th><th>Free of charge</th><th>$0.31 (text / image / video / audio)</th></tr>
+          <tr><td>Output price (including thinking tokens)</td><td>Free of charge</td><td>$2.51</td></tr>
+          <tr><td>Context caching price</td><td>Not available</td><td>$0.03</td></tr></tbody></table>
+          Batch
+          <table><tr><th>Feature</th><th>Free Tier</th><th>Paid Tier, per 1M tokens in USD</th></tr>
+          <tr><td>Input price</td><td>Not available</td><td>$0.15</td></tr></table>
+          """
+          class APITest(unittest.TestCase):
+              def test_openai_standard(self):
+                  rows=openai_prices(OAI)
+                  self.assertEqual(len(rows),5)
+                  self.assertNotIn("99",[r["amount"] for r in rows])
+                  self.assertTrue(all(r["service_tier"]=="standard" for r in rows))
+              def test_openai_context(self):
+                  rows=openai_prices(OAI)
+                  self.assertEqual([r["amount"] for r in rows if r["metric"]=="input"],["2.03","4.03"])
+              def test_openai_units_required(self):
+                  self.assertEqual(openai_prices(OAI.replace("Prices per 1M tokens.","Prices per 1000 tokens.")),[])
+              def test_openai_currency_unknown(self):
+                  self.assertEqual(openai_prices(OAI)[0]["currency"],"dollar_unspecified")
+              def test_openai_model_selection(self):
+                  self.assertEqual(openai_prices(OAI.replace("gpt-6.2-sol","other")),[])
+              def test_claude_base_table(self):
+                  rows=claude_prices(CLAUDE)
+                  self.assertEqual([(r["metric"],r["amount"]) for r in rows],[("input","3.33"),("output","9.99")])
+                  self.assertTrue(all(r["currency"]=="USD" for r in rows))
+              def test_claude_mtok_required(self):
+                  self.assertEqual(claude_prices(CLAUDE.replace("/ MTok","/ 1000 tokens")),[])
+              def test_claude_cached_footnote_held(self):
+                  self.assertNotIn("cached_input",[r["metric"] for r in claude_prices(CLAUDE)])
+              def test_gemini_paid_and_free(self):
+                  rows=gemini_prices(GEMINI)
+                  self.assertEqual(len(rows),4)
+                  self.assertEqual([r["amount"] for r in rows if "amount" in r],["0.31","2.51"])
+                  self.assertTrue(all(r["account_quota"]=="unverified" for r in rows if "free_state" in r))
+              def test_gemini_thinking(self):
+                  self.assertEqual([r["qualifier"] for r in gemini_prices(GEMINI) if r.get("metric")=="output" and "amount" in r],["thinking_tokens_included"])
+              def test_gemini_free_unavailable(self):
+                  self.assertIn("not_available",[r.get("free_state") for r in gemini_prices(GEMINI.replace("Free of charge","Not available"))])
+              def test_gemini_ambiguous_paid(self):
+                  rows=gemini_prices(GEMINI.replace("$2.51","$2.51 below threshold / $5.01 above threshold"))
+                  self.assertFalse(any(r.get("metric")=="output" and "amount" in r for r in rows))
+              def test_gemini_unit_required(self):
+                  self.assertEqual(gemini_prices(GEMINI.replace("per 1M tokens","per 1000 tokens")),[])
+              def test_no_implicit_zero(self):
+                  self.assertIsNone(amount("Free of charge"))
+                  self.assertIsNone(amount("-"))
+              def test_conditions_do_not_infer_quota(self):
+                  r=condition_signals(["Free tier example: 20 requests per minute (RPM) per project."])
+                  self.assertEqual({x["kind"] for x in r},{"free_tier","rpm","account_specific"})
+                  self.assertTrue(all("amount" not in x for x in r))
+              def test_microsoft_license(self):
+                  self.assertIn("license_required",[r["kind"] for r in condition_signals(["A Microsoft 365 Copilot license is required."])])
+              def test_github_retired_separate(self):
+                  self.assertIn("retired_service",[r["kind"] for r in condition_signals(["GitHub Models has been retired."])])
+              def test_html_not_table_guessed(self):
+                  src=SOURCES[0]
+                  r=inspect(b"<p>Input $10 output $30</p>","text/html",src,src[3],0)
+                  self.assertEqual(r["coverage"],"price_unverified")
+                  self.assertEqual(r["price_candidates"],[])
+              def test_markdown_candidate(self):
+                  src=SOURCES[0]
+                  r=inspect(OAI.encode(),"text/markdown",src,src[3],0)
+                  self.assertEqual(r["coverage"],"price_candidates")
+                  self.assertEqual(r["account_quota"],"unverified")
+              def test_safe_source_path(self):
+                  with self.assertRaises(FetchBlocked):
+                      validate_url("gemini_pricing","https://aistudio.google.com/api-keys")
+              def test_source_no_personal_account(self):
+                  self.assertTrue(all("api-keys" not in s[3] for s in SOURCES))
+          if __name__=="__main__":
+              unittest.main()
+          AI_TREND_API_TEST_PY
+          python3 -m unittest discover -p test_api.py -v
+      - name: Read public API documentation without model calls
+        run: |
+          set -eu
+          python3 extract.py
+          test -s api-probe-result.json
