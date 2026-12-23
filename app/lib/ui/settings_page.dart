@@ -98,6 +98,8 @@ class _SettingsPageState extends State<SettingsPage> {
             FilledButton.icon(key: const Key('settings-refresh'),
               onPressed: _refreshing ? null : _refresh,
               icon: const Icon(Icons.refresh), label: const Text('データを再取得')),
+            const Text('自動取得：6時間間隔の定期処理と起動時。直近30分以内の取得は省略し、24時間あたり最大4回（手動を除く）。OS・通信状況により遅れることがあります。'),
+            const SizedBox(height: 8),
             const Text('配信済みデータのみを取得します。AIによる再調査・再生成は行いません。取得失敗時は前回の正常データを保持します。'),
           ]),
           _Section(title: '情報源・AI要約', children: [

@@ -16,6 +16,21 @@ class MainActivity : FlutterActivity() {
 
     private var pendingWidgetRoute: String? = null
     private var widgetRouteChannel: MethodChannel? = null
+    private var cacheChannel: MethodChannel? = null
+    private val cacheListener: () -> Unit = {
+        runOnUiThread { cacheChannel?.invokeMethod("cacheChanged", null) }
+    }
+
+    override fun onResume() {
+        super.onResume()
+        AutoUpdateScheduler.onCacheChanged = cacheListener
+        AutoUpdateScheduler.schedule(applicationContext)
+    }
+
+    override fun onPause() {
+        if (AutoUpdateScheduler.onCacheChanged === cacheListener) AutoUpdateScheduler.onCacheChanged = null
+        super.onPause()
+    }
 
     private fun consumeWidgetIntent(incoming: Intent?) {
         val target = incoming?.getStringExtra(WIDGET_ROUTE_EXTRA)
@@ -81,8 +96,8 @@ class MainActivity : FlutterActivity() {
                     result.success(openExternal(raw))
                 }
             }
-        MethodChannel(flutterEngine.dartExecutor.binaryMessenger,CHANNEL)
-            .setMethodCallHandler { call,result ->
+        cacheChannel = MethodChannel(flutterEngine.dartExecutor.binaryMessenger,CHANNEL)
+        cacheChannel?.setMethodCallHandler { call,result ->
                 if (call.method != "read" && call.method != "refresh") {
                     result.notImplemented()
                 } else {
@@ -90,8 +105,7 @@ class MainActivity : FlutterActivity() {
                         try {
                             val repo = CacheRepository(appContext)
                             val answer = if (call.method == "read") repo.read() else repo.refresh()
-                            if (call.method == "refresh") WidgetRenderer.enqueue(appContext, answer["state"] as? String)
-                            else WidgetRenderer.enqueue(appContext)
+                            WidgetRenderer.enqueue(appContext)
                             runOnUiThread { result.success(answer) }
                         } catch (_: Exception) {
                             runOnUiThread { result.error("cache_error","Cache initialization failed",null) }

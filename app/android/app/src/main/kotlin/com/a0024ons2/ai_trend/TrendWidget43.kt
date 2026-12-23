@@ -23,6 +23,7 @@ class TrendWidget44 : TrendWidgetProvider()
 
 abstract class TrendWidgetProvider : AppWidgetProvider() {
     override fun onUpdate(context: Context, manager: AppWidgetManager, ids: IntArray) {
+        AutoUpdateScheduler.schedule(context)
         val pending = goAsync()
         WidgetRenderer.enqueue(context) { pending?.finish() }
     }
@@ -47,39 +48,40 @@ internal object WidgetRenderer {
     private val labelIds = intArrayOf(R.id.widget_label_gpt, R.id.widget_label_claude,
         R.id.widget_label_gemini, R.id.widget_label_copilot, R.id.widget_label_llm_oss)
 
-    fun enqueue(context: Context, refreshState: String? = null, done: (() -> Unit)? = null) {
+    private val renderLock = Any()
+
+    fun enqueue(context: Context, done: (() -> Unit)? = null) {
         val app = context.applicationContext
         executor.execute {
-            try {
-                val prefs = app.getSharedPreferences("ai-trend-widget-state", Context.MODE_PRIVATE)
-                when (refreshState) {
-                    "error" -> prefs.edit().putBoolean("refresh_failed", true).apply()
-                    "downloaded", "unchanged" -> prefs.edit().putBoolean("refresh_failed", false).apply()
-                }
-                val manager = AppWidgetManager.getInstance(app)
-                val ids43 = manager.getAppWidgetIds(ComponentName(app, TrendWidget43::class.java))
-                val ids44 = manager.getAppWidgetIds(ComponentName(app, TrendWidget44::class.java))
-                if (ids43.isNotEmpty() || ids44.isNotEmpty()) {
-                    val bytes = try { CacheRepository(app).read()["bytes"] as? ByteArray }
-                        catch (_: Exception) { null }
-                    val root = try { bytes?.let { JSONObject(it.toString(Charsets.UTF_8)) } }
-                        catch (_: Exception) { null }
-                    val failed = prefs.getBoolean("refresh_failed", false)
-                    for ((ids, weekly) in listOf(ids43 to false, ids44 to true)) {
-                        for (id in ids) {
-                            try {
-                                manager.updateAppWidget(id,
-                                    render(app, manager.getAppWidgetOptions(id), root, failed, weekly))
-                            } catch (_: Exception) { /* A removed or unsupported host must not crash the app. */ }
-                        }
+            try { renderNow(app) } finally { done?.invoke() }
+        }
+    }
+
+    fun renderNow(context: Context) = synchronized(renderLock) {
+        val app = context.applicationContext
+        try {
+            val manager = AppWidgetManager.getInstance(app)
+            val ids43 = manager.getAppWidgetIds(ComponentName(app, TrendWidget43::class.java))
+            val ids44 = manager.getAppWidgetIds(ComponentName(app, TrendWidget44::class.java))
+            if (ids43.isNotEmpty() || ids44.isNotEmpty()) {
+                val cached = try { CacheRepository(app).read() } catch (_: Exception) { null }
+                val bytes = cached?.get("bytes") as? ByteArray
+                val root = try { bytes?.let { JSONObject(it.toString(Charsets.UTF_8)) } }
+                    catch (_: Exception) { null }
+                val failed = cached == null || cached["state"] == "error"
+                for ((ids, weekly) in listOf(ids43 to false, ids44 to true)) {
+                    for (id in ids) {
+                        try {
+                            manager.updateAppWidget(id,
+                                render(app, manager.getAppWidgetOptions(id), root, failed, weekly))
+                        } catch (_: Exception) { /* A removed or unsupported host must not crash the app. */ }
                     }
                 }
-            } catch (_: Exception) {
-                // Rendering failure must not invalidate the shared cache.
-            } finally {
-                done?.invoke()
             }
+        } catch (_: Exception) {
+            // Rendering failure must not invalidate the shared cache.
         }
+        Unit
     }
 
     private fun route(context: Context, target: String): PendingIntent {

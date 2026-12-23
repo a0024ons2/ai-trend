@@ -19,6 +19,7 @@ internal class CacheRepository(context: Context) {
 
     companion object {
         private val lock = Any()
+        private val diskLock = Any()
         private const val ENDPOINT = "https://a0024ons2.github.io/ai-trend/snapshot.json"
         private const val MANUAL_INTERVAL_MS = 15_000L
     }
@@ -51,9 +52,11 @@ internal class CacheRepository(context: Context) {
         )
     }
 
-    fun read(): Map<String,Any?> = synchronized(lock) {
+    fun read(): Map<String,Any?> = synchronized(diskLock) {
         val old = current()
-        response(if (old == null) "empty" else "cache",old)
+        val failed = metadata.getString("last_fetch_state", null) == "error"
+        response(if (failed) "error" else if (old == null) "empty" else "cache", old,
+            if (failed) "previous_fetch_failed" else null)
     }
 
     private fun safeHeader(value: String?): String? =
@@ -76,15 +79,39 @@ internal class CacheRepository(context: Context) {
         }
     }
 
-    /** Manual-only for Phase 3-2. Background scheduling is deliberately not enabled yet. */
-    fun refresh(): Map<String,Any?> = synchronized(lock) {
-        val old = current()
+    /** All GETs share one writer lock. Disk reads do not wait for the network. */
+    fun refresh(automatic: Boolean = false): Map<String,Any?> = synchronized(lock) {
+        val old = synchronized(diskLock) { current() }
         val nowMs = System.currentTimeMillis()
-        val last = metadata.getLong("last_manual_attempt",0L)
-        if (last > 0 && nowMs >= last && nowMs - last < MANUAL_INTERVAL_MS) {
-            return@synchronized response("throttled",old,"manual_interval")
+        val manual = metadata.getLong("last_manual_attempt", 0L)
+        if (automatic) {
+            val stored = metadata.getString("auto_attempts", "").orEmpty()
+            val attempts = if (stored.isEmpty()) emptyList() else
+                stored.split(',').map { it.toLongOrNull()
+                    ?: return@synchronized response("throttled", old, "auto_counter_invalid") }
+            val lastSuccess = try {
+                metadata.getString("last_success", null)?.let { Instant.parse(it).toEpochMilli() } ?: 0L
+            } catch (_: Exception) { return@synchronized response("throttled",old,"auto_counter_invalid") }
+            val reserved = AutoRefreshPolicy.reserve(nowMs, attempts, manual, lastSuccess)
+                ?: return@synchronized response("throttled", old, "auto_limit")
+            // Persist the attempt before HTTP so failures and process death consume the budget.
+            if (!metadata.edit().putString("auto_attempts", reserved.joinToString(",")).commit()) {
+                return@synchronized response("throttled", old, "auto_counter_storage")
+            }
+        } else {
+            if (manual > 0 && nowMs >= manual && nowMs - manual < MANUAL_INTERVAL_MS) {
+                return@synchronized response("throttled",old,"manual_interval")
+            }
+            metadata.edit().putLong("last_manual_attempt",nowMs).apply()
         }
-        metadata.edit().putLong("last_manual_attempt",nowMs).apply()
+        val answer = fetch(old)
+        synchronized(diskLock) {
+            metadata.edit().putString("last_fetch_state", answer["state"] as? String).apply()
+        }
+        answer
+    }
+
+    private fun fetch(old: ValidatedSnapshot?): Map<String,Any?> {
         var conn: HttpsURLConnection? = null
         try {
             val connection = URL(ENDPOINT).openConnection() as HttpsURLConnection
@@ -108,43 +135,50 @@ internal class CacheRepository(context: Context) {
             val code = connection.responseCode
             if (code == 304) {
                 if (old == null || (etag == null && modified == null)) {
-                    return@synchronized response("error",old,"unexpected_304")
+                    return response("error",old,"unexpected_304")
                 }
-                success(old,connection.getHeaderField("ETag") ?: etag,connection.getHeaderField("Last-Modified") ?: modified)
-                return@synchronized response("unchanged",old)
+                synchronized(diskLock) {
+                    success(old,connection.getHeaderField("ETag") ?: etag,connection.getHeaderField("Last-Modified") ?: modified)
+                }
+                return response("unchanged",old)
             }
-            if (code != 200) return@synchronized response("error",old,"http_$code")
+            if (code != 200) return response("error",old,"http_$code")
             val contentType = connection.contentType.orEmpty().substringBefore(';').trim().lowercase()
             val encoding = connection.contentEncoding
             if (contentType != "application/json" || (encoding != null && !encoding.equals("identity",true))) {
-                return@synchronized response("error",old,"content_type_or_encoding")
+                return response("error",old,"content_type_or_encoding")
             }
             if (connection.contentLengthLong > SNAPSHOT_MAX_BYTES) {
-                return@synchronized response("error",old,"size_limit")
+                return response("error",old,"size_limit")
             }
             val incoming = try {
                 validator.validate(connection.inputStream.use(::bounded))
             } catch (_: Exception) {
-                return@synchronized response("error",old,"invalid_snapshot_or_read_failure")
+                return response("error",old,"invalid_snapshot_or_read_failure")
             }
             if (old != null) {
-                if (incoming.generatedAt < old.generatedAt) return@synchronized response("error",old,"generation_rollback")
+                if (incoming.generatedAt < old.generatedAt) return response("error",old,"generation_rollback")
                 if (incoming.generatedAt == old.generatedAt) {
-                    if (!incoming.bytes.contentEquals(old.bytes)) return@synchronized response("error",old,"same_generation_mismatch")
-                    success(old,connection.getHeaderField("ETag"),connection.getHeaderField("Last-Modified"))
-                    return@synchronized response("unchanged",old)
+                    if (!incoming.bytes.contentEquals(old.bytes)) return response("error",old,"same_generation_mismatch")
+                    synchronized(diskLock) {
+                        success(old,connection.getHeaderField("ETag"),connection.getHeaderField("Last-Modified"))
+                    }
+                    return response("unchanged",old)
                 }
-                if (incoming.windowEnd <= old.windowEnd) return@synchronized response("error",old,"window_rollback")
+                if (incoming.windowEnd <= old.windowEnd) return response("error",old,"window_rollback")
             }
-            replace(incoming.bytes)
-            val saved = current()
-            if (saved == null || !saved.bytes.contentEquals(incoming.bytes)) {
-                return@synchronized response("error",old,"storage_verification")
+            return synchronized(diskLock) {
+                replace(incoming.bytes)
+                val saved = current()
+                if (saved == null || !saved.bytes.contentEquals(incoming.bytes)) {
+                    response("error",old,"storage_verification")
+                } else {
+                    success(saved,connection.getHeaderField("ETag"),connection.getHeaderField("Last-Modified"))
+                    response("downloaded",saved)
+                }
             }
-            success(saved,connection.getHeaderField("ETag"),connection.getHeaderField("Last-Modified"))
-            response("downloaded",saved)
         } catch (_: Exception) {
-            response("error",old,"network_or_storage")
+            return response("error",old,"network_or_storage")
         } finally {
             conn?.disconnect()
         }

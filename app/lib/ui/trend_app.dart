@@ -78,17 +78,22 @@ class TrendHome extends StatefulWidget {
   State<TrendHome> createState() => _TrendHomeState();
 }
 
-class _TrendHomeState extends State<TrendHome> {
+class _TrendHomeState extends State<TrendHome> with WidgetsBindingObserver {
   static const _widgetRoute = MethodChannel('com.a0024ons2.ai_trend/widget-route');
   int _tab = 0;
   Snapshot? _snapshot;
   DateTime? _lastSuccess;
   String _state = 'empty';
   bool _busy = true;
+  bool _pendingCacheRead = false;
 
   @override
   void initState() {
     super.initState();
+    WidgetsBinding.instance.addObserver(this);
+    widget.client.channel.setMethodCallHandler((call) async {
+      if (call.method == 'cacheChanged') await _syncCache();
+    });
     _readInitial();
     _widgetRoute.setMethodCallHandler((call) async {
       if (call.method == 'routeAvailable') await _takeWidgetRoute();
@@ -117,12 +122,30 @@ class _TrendHomeState extends State<TrendHome> {
 
   @override
   void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
+    widget.client.channel.setMethodCallHandler(null);
     _widgetRoute.setMethodCallHandler(null);
     super.dispose();
   }
 
   Future<void> _readInitial() async {
     final result = await widget.client.read();
+    _apply(result);
+  }
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (state == AppLifecycleState.resumed) _syncCache();
+  }
+
+  Future<void> _syncCache() async {
+    if (!mounted) return;
+    if (_busy) {
+      _pendingCacheRead = true;
+      return;
+    }
+    setState(() => _busy = true);
+    final result = await widget.client.read(previous: _snapshot);
     _apply(result);
   }
 
@@ -134,6 +157,10 @@ class _TrendHomeState extends State<TrendHome> {
       _state = result.state;
       _busy = false;
     });
+    if (_pendingCacheRead) {
+      _pendingCacheRead = false;
+      _syncCache();
+    }
   }
 
   Future<void> _refresh() async {
