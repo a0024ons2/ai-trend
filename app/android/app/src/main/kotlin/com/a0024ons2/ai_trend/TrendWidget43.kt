@@ -18,7 +18,10 @@ import java.util.concurrent.Executors
 internal const val WIDGET_ROUTE_EXTRA = "com.a0024ons2.ai_trend.WIDGET_ROUTE"
 internal val WIDGET_ROUTES = setOf("news", "comparison", "oss")
 
-class TrendWidget43 : AppWidgetProvider() {
+class TrendWidget43 : TrendWidgetProvider()
+class TrendWidget44 : TrendWidgetProvider()
+
+abstract class TrendWidgetProvider : AppWidgetProvider() {
     override fun onUpdate(context: Context, manager: AppWidgetManager, ids: IntArray) {
         val pending = goAsync()
         WidgetRenderer.enqueue(context) { pending?.finish() }
@@ -54,17 +57,21 @@ internal object WidgetRenderer {
                     "downloaded", "unchanged" -> prefs.edit().putBoolean("refresh_failed", false).apply()
                 }
                 val manager = AppWidgetManager.getInstance(app)
-                val ids = manager.getAppWidgetIds(ComponentName(app, TrendWidget43::class.java))
-                if (ids.isNotEmpty()) {
+                val ids43 = manager.getAppWidgetIds(ComponentName(app, TrendWidget43::class.java))
+                val ids44 = manager.getAppWidgetIds(ComponentName(app, TrendWidget44::class.java))
+                if (ids43.isNotEmpty() || ids44.isNotEmpty()) {
                     val bytes = try { CacheRepository(app).read()["bytes"] as? ByteArray }
                         catch (_: Exception) { null }
                     val root = try { bytes?.let { JSONObject(it.toString(Charsets.UTF_8)) } }
                         catch (_: Exception) { null }
                     val failed = prefs.getBoolean("refresh_failed", false)
-                    for (id in ids) {
-                        try {
-                            manager.updateAppWidget(id, render(app, manager.getAppWidgetOptions(id), root, failed))
-                        } catch (_: Exception) { /* A removed or unsupported host must not crash the app. */ }
+                    for ((ids, weekly) in listOf(ids43 to false, ids44 to true)) {
+                        for (id in ids) {
+                            try {
+                                manager.updateAppWidget(id,
+                                    render(app, manager.getAppWidgetOptions(id), root, failed, weekly))
+                            } catch (_: Exception) { /* A removed or unsupported host must not crash the app. */ }
+                        }
                     }
                 }
             } catch (_: Exception) {
@@ -85,8 +92,10 @@ internal object WidgetRenderer {
             intent, PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE)
     }
 
-    private fun render(context: Context, options: Bundle, root: JSONObject?, failed: Boolean): RemoteViews {
-        val view = RemoteViews(context.packageName, R.layout.ai_trend_widget_43)
+    private fun render(context: Context, options: Bundle, root: JSONObject?, failed: Boolean,
+                       weekly: Boolean): RemoteViews {
+        val view = RemoteViews(context.packageName,
+            if (weekly) R.layout.ai_trend_widget_44 else R.layout.ai_trend_widget_43)
         val instant = try { root?.getString("generated_at")?.let(Instant::parse) }
             catch (_: Exception) { null }
         view.setTextViewText(R.id.widget_generation,
@@ -127,12 +136,48 @@ internal object WidgetRenderer {
         view.setOnClickPendingIntent(R.id.widget_nav_comparison, route(context, "comparison"))
         view.setOnClickPendingIntent(R.id.widget_nav_oss, route(context, "oss"))
 
-        // Compact host sizes require a slightly smaller base font; OS font scaling still applies.
-        val height = options.getInt(AppWidgetManager.OPTION_APPWIDGET_MIN_HEIGHT, 180)
+        // Limit line count indirectly through host space; XML permits two daily lines.
+        val height = options.getInt(AppWidgetManager.OPTION_APPWIDGET_MIN_HEIGHT, if (weekly) 245 else 180)
         val width = options.getInt(AppWidgetManager.OPTION_APPWIDGET_MIN_WIDTH, 250)
-        val size = if (height < 205 || width < 250) 11f else 13f
+        val scale = context.resources.configuration.fontScale.coerceAtLeast(1f)
+        val size = if (height < 205 || width < 250) 11f else 12f
         for (id in newsIds) view.setTextViewTextSize(id, TypedValue.COMPLEX_UNIT_SP, size)
         for (id in labelIds) view.setTextViewTextSize(id, TypedValue.COMPLEX_UNIT_SP, minOf(size, 12f))
+        if (weekly) {
+            val ids = intArrayOf(R.id.widget_weekly_1, R.id.widget_weekly_2, R.id.widget_weekly_3)
+            val selected = root?.optJSONArray("weekly_ids")
+            val count = selected?.length() ?: 0
+            // Prefer preserving Daily rows on compact or large-font hosts.
+            val room = when {
+                height / scale >= 260 -> 3
+                height / scale >= 225 -> 2
+                else -> 1
+            }
+            val shown = minOf(count, room)
+            view.setTextViewText(R.id.widget_weekly_heading,
+                if (count > shown) "Weekly  重要ニュース ($shown/$count)" else "Weekly  重要ニュース")
+            val weeklyIntent = route(context, "news")
+            view.setOnClickPendingIntent(R.id.widget_weekly_heading, weeklyIntent)
+            val names = mapOf("gpt" to "GPT", "claude" to "Claude", "gemini" to "Gemini",
+                "copilot" to "Copilot", "llm_oss" to "LLM・OSS")
+            for ((i, id) in ids.withIndex()) {
+                val article = if (i < shown) selected?.optString(i)?.let { articles?.optJSONObject(it) } else null
+                val text = if (article != null) {
+                    val title = article.optString("title_ja")
+                    val headline = if (title.startsWith("要約：")) article.optString("summary_ja") else title
+                    val importance = if (article.optString("importance") == "high") "高" else "中"
+                    val category = names[article.optString("category")] ?: ""
+                    "[$importance] $category  $headline"
+                } else if (root == null) "データ未取得"
+                else if (root.optString("status") == "partial") "掲載なし・一部未確認"
+                else "掲載対象なし"
+                view.setTextViewText(id, text)
+                view.setTextViewTextSize(id, TypedValue.COMPLEX_UNIT_SP, size)
+                view.setOnClickPendingIntent(id, weeklyIntent)
+                view.setViewVisibility(id, if (i < shown || (shown == 0 && i == 0))
+                    android.view.View.VISIBLE else android.view.View.GONE)
+            }
+        }
         return view
     }
 }

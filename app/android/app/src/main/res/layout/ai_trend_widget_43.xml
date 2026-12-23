@@ -29,7 +29,7 @@
             android:layout_width="0dp" android:layout_height="wrap_content"
             android:layout_weight="1" android:text="未確認"
             android:textColor="#FFFFFF" android:textSize="12sp"
-            android:maxLines="1" android:ellipsize="end" />
+            android:maxLines="2" android:ellipsize="end" />
     </LinearLayout>
     <LinearLayout android:id="@+id/widget_row_claude"
         android:layout_width="match_parent" android:layout_height="0dp"
@@ -42,7 +42,7 @@
             android:layout_width="0dp" android:layout_height="wrap_content"
             android:layout_weight="1" android:text="未確認"
             android:textColor="#FFFFFF" android:textSize="12sp"
-            android:maxLines="1" android:ellipsize="end" />
+            android:maxLines="2" android:ellipsize="end" />
     </LinearLayout>
     <LinearLayout android:id="@+id/widget_row_gemini"
         android:layout_width="match_parent" android:layout_height="0dp"
@@ -55,7 +55,7 @@
             android:layout_width="0dp" android:layout_height="wrap_content"
             android:layout_weight="1" android:text="未確認"
             android:textColor="#FFFFFF" android:textSize="12sp"
-            android:maxLines="1" android:ellipsize="end" />
+            android:maxLines="2" android:ellipsize="end" />
     </LinearLayout>
     <LinearLayout android:id="@+id/widget_row_copilot"
         android:layout_width="match_parent" android:layout_height="0dp"
@@ -68,7 +68,7 @@
             android:layout_width="0dp" android:layout_height="wrap_content"
             android:layout_weight="1" android:text="未確認"
             android:textColor="#FFFFFF" android:textSize="12sp"
-            android:maxLines="1" android:ellipsize="end" />
+            android:maxLines="2" android:ellipsize="end" />
     </LinearLayout>
     <LinearLayout android:id="@+id/widget_row_llm_oss"
         android:layout_width="match_parent" android:layout_height="0dp"
@@ -81,7 +81,7 @@
             android:layout_width="0dp" android:layout_height="wrap_content"
             android:layout_weight="1" android:text="未確認"
             android:textColor="#FFFFFF" android:textSize="12sp"
-            android:maxLines="1" android:ellipsize="end" />
+            android:maxLines="2" android:ellipsize="end" />
     </LinearLayout>
     <LinearLayout android:layout_width="match_parent" android:layout_height="wrap_content"
         android:orientation="horizontal" android:paddingTop="4dp">

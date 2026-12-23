@@ -41,6 +41,16 @@
             <meta-data android:name="android.appwidget.provider"
                 android:resource="@xml/ai_trend_widget_43" />
         </receiver>
+            <receiver
+            android:name=".TrendWidget44"
+            android:label="AI Trend 4x4"
+            android:exported="false">
+            <intent-filter>
+                <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
+            </intent-filter>
+            <meta-data android:name="android.appwidget.provider"
+                android:resource="@xml/ai_trend_widget_44" />
+        </receiver>
     </application>
     <!-- Required to query activities that can process text, see:
          https://developer.android.com/training/package-visibility and
