@@ -1,15 +1,46 @@
 import 'package:material_ui/material_ui.dart';
 import '../data/cache_client.dart';
+import '../data/settings_client.dart';
 import '../data/snapshot.dart';
 import 'news_page.dart';
 import 'comparison_page.dart';
 import 'model_page.dart';
+import 'settings_page.dart';
 import 'presentation.dart';
 export 'presentation.dart';
 
-class AiTrendApp extends StatelessWidget {
-  const AiTrendApp({super.key, this.client = const CacheClient()});
+class AiTrendApp extends StatefulWidget {
+  const AiTrendApp({super.key, this.client = const CacheClient(),
+    this.settingsClient = const SettingsClient()});
   final CacheClient client;
+  final SettingsClient settingsClient;
+
+  @override
+  State<AiTrendApp> createState() => _AiTrendAppState();
+}
+
+class _AiTrendAppState extends State<AiTrendApp> {
+  AppSettings _settings = const AppSettings();
+  bool _settingsReady = false;
+  @override
+  void initState() {
+    super.initState();
+    _loadSettings();
+  }
+
+  Future<void> _loadSettings() async {
+    final value = await widget.settingsClient.read();
+    if (!mounted) return;
+    setState(() { _settings = value; _settingsReady = true; });
+  }
+
+  Future<bool> _changeTheme(String mode) async {
+    final ok = await widget.settingsClient.setTheme(mode);
+    if (ok && mounted) {
+      setState(() => _settings = AppSettings(theme: mode, version: _settings.version));
+    }
+    return ok;
+  }
 
   ThemeData _theme(Brightness brightness) {
     final scheme = ColorScheme.fromSeed(
@@ -24,14 +55,23 @@ class AiTrendApp extends StatelessWidget {
     debugShowCheckedModeBanner: false,
     theme: _theme(Brightness.light),
     darkTheme: _theme(Brightness.dark),
-    themeMode: ThemeMode.system,
-    home: TrendHome(client: client),
+    themeMode: switch (_settings.theme) {
+      'light' => ThemeMode.light,
+      'dark' => ThemeMode.dark,
+      _ => ThemeMode.system,
+    },
+    home: TrendHome(client: widget.client, settings: _settings,
+      settingsReady: _settingsReady, onTheme: _changeTheme),
   );
 }
 
 class TrendHome extends StatefulWidget {
-  const TrendHome({super.key, required this.client});
+  const TrendHome({super.key, required this.client, required this.settings,
+    required this.settingsReady, required this.onTheme});
   final CacheClient client;
+  final AppSettings settings;
+  final bool settingsReady;
+  final Future<bool> Function(String) onTheme;
 
   @override
   State<TrendHome> createState() => _TrendHomeState();
@@ -84,6 +124,25 @@ class _TrendHomeState extends State<TrendHome> {
     };
   }
 
+  SettingsStatus _settingsStatus() => SettingsStatus(
+    snapshot: _snapshot, lastSuccess: _lastSuccess, message: _statusMessage(),
+  );
+
+  Future<void> _openSettings() async {
+    await Navigator.of(context).push(MaterialPageRoute<void>(
+      builder: (_) => SettingsPage(
+        theme: widget.settings.theme,
+        version: widget.settings.version,
+        status: _settingsStatus(),
+        onTheme: widget.onTheme,
+        onRefresh: () async {
+          await _refresh();
+          return _settingsStatus();
+        },
+      ),
+    ));
+  }
+
   @override
   Widget build(BuildContext context) {
     final data = _snapshot;
@@ -97,6 +156,12 @@ class _TrendHomeState extends State<TrendHome> {
             tooltip: 'データを再取得',
             onPressed: _busy ? null : _refresh,
             icon: const Icon(Icons.refresh),
+          ),
+          IconButton(
+            key: const Key('open-settings'),
+            tooltip: '設定',
+            onPressed: _busy || !widget.settingsReady ? null : _openSettings,
+            icon: const Icon(Icons.settings_outlined),
           ),
         ],
       ),

@@ -17,6 +17,33 @@ class MainActivity : FlutterActivity() {
     override fun configureFlutterEngine(flutterEngine: FlutterEngine) {
         super.configureFlutterEngine(flutterEngine)
         val appContext = applicationContext
+        MethodChannel(flutterEngine.dartExecutor.binaryMessenger, "com.a0024ons2.ai_trend/settings")
+            .setMethodCallHandler { call, result ->
+                try {
+                    val prefs = appContext.getSharedPreferences("ai_trend_settings", MODE_PRIVATE)
+                    when (call.method) {
+                        "read" -> {
+                            val saved = prefs.getString("theme", "system")
+                            val theme = if (saved in listOf("system", "light", "dark")) saved else "system"
+                            @Suppress("DEPRECATION")
+                            val info = appContext.packageManager.getPackageInfo(appContext.packageName, 0)
+                            val version = "${info.versionName ?: "unknown"} (${info.longVersionCode})"
+                            result.success(mapOf("theme" to theme, "version" to version))
+                        }
+                        "setTheme" -> {
+                            val theme = call.argument<String>("theme")
+                            if (theme !in listOf("system", "light", "dark")) {
+                                result.success(false)
+                            } else {
+                                result.success(prefs.edit().putString("theme", theme).commit())
+                            }
+                        }
+                        else -> result.notImplemented()
+                    }
+                } catch (_: Exception) {
+                    result.error("settings_error", "Settings access failed", null)
+                }
+            }
         MethodChannel(flutterEngine.dartExecutor.binaryMessenger, "com.a0024ons2.ai_trend/external")
             .setMethodCallHandler { call, result ->
                 if (call.method != "open") {
