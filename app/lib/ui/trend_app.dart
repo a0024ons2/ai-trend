@@ -317,21 +317,20 @@ class _UpdatePanel extends StatelessWidget {
 }
 
 class _Pill extends StatelessWidget {
-  const _Pill(this.label,{this.strong = false});
+  const _Pill(this.label);
   final String label;
-  final bool strong;
   @override
   Widget build(BuildContext context) {
     final scheme = Theme.of(context).colorScheme;
     return DecoratedBox(
       decoration: BoxDecoration(
-        color: strong ? scheme.primaryContainer : scheme.surfaceContainerHighest,
+        color: scheme.surfaceContainerHighest,
         borderRadius: BorderRadius.circular(6),
       ),
       child: Padding(
         padding: const EdgeInsets.symmetric(horizontal: 8,vertical: 3),
         child: Text(label,style: Theme.of(context).textTheme.labelSmall?.copyWith(
-          color: strong ? scheme.onPrimaryContainer : scheme.onSurfaceVariant,
+          color: scheme.onSurfaceVariant,
           fontWeight: FontWeight.w600,
         )),
       ),
