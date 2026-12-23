@@ -1,0 +1,277 @@
+[
+  {
+    "group": "news",
+    "source_id": "openai",
+    "url": "https://openai.com/news/rss.xml"
+  },
+  {
+    "group": "news",
+    "source_id": "claude_changelog",
+    "url": "https://claude.com/changelog/rss.xml"
+  },
+  {
+    "group": "news",
+    "source_id": "google",
+    "url": "https://blog.google/rss/"
+  },
+  {
+    "group": "news",
+    "source_id": "microsoft",
+    "url": "https://blogs.microsoft.com/feed/"
+  },
+  {
+    "group": "news",
+    "source_id": "github_changelog",
+    "url": "https://blog.github.com/changelog/feed/"
+  },
+  {
+    "group": "news",
+    "source_id": "meta",
+    "url": "https://about.fb.com/news/feed/"
+  },
+  {
+    "group": "prices",
+    "source_id": "chatgpt",
+    "url": "https://chatgpt.com/ja-JP/pricing/"
+  },
+  {
+    "group": "prices",
+    "source_id": "claude",
+    "url": "https://claude.com/pricing"
+  },
+  {
+    "group": "prices",
+    "source_id": "gemini",
+    "url": "https://gemini.google/jp/subscriptions/?hl=ja"
+  },
+  {
+    "group": "prices",
+    "source_id": "microsoft_copilot",
+    "url": "https://www.microsoft.com/ja-jp/copilot/pricing/individuals"
+  },
+  {
+    "group": "prices",
+    "source_id": "github_copilot",
+    "url": "https://docs.github.com/en/copilot/get-started/plans"
+  },
+  {
+    "group": "prices",
+    "source_id": "claude_pro_help",
+    "url": "https://support.claude.com/en/articles/8325606-what-is-the-pro-plan"
+  },
+  {
+    "group": "prices",
+    "source_id": "gemini_api",
+    "url": "https://aistudio.google.com/docs/pricing.md"
+  },
+  {
+    "group": "features",
+    "source_id": "chatgpt_plans",
+    "url": "https://chatgpt.com/ja-JP/pricing/"
+  },
+  {
+    "group": "features",
+    "source_id": "chatgpt_limits",
+    "url": "https://help.openai.com/en/articles/20001625-understanding-chatgpt-and-codex-shared-usage-limits"
+  },
+  {
+    "group": "features",
+    "source_id": "claude_plans",
+    "url": "https://claude.com/pricing"
+  },
+  {
+    "group": "features",
+    "source_id": "claude_limits",
+    "url": "https://support.claude.com/en/articles/11647753-how-do-usage-and-length-limits-work"
+  },
+  {
+    "group": "features",
+    "source_id": "gemini_plans",
+    "url": "https://gemini.google/jp/subscriptions/?hl=ja"
+  },
+  {
+    "group": "features",
+    "source_id": "gemini_one",
+    "url": "https://one.google.com/intl/ALL_jp/about/google-ai-plans/"
+  },
+  {
+    "group": "features",
+    "source_id": "gemini_limits",
+    "url": "https://support.google.com/gemini/answer/16275805?hl=ja"
+  },
+  {
+    "group": "features",
+    "source_id": "microsoft_plans",
+    "url": "https://www.microsoft.com/ja-jp/copilot/pricing/individuals"
+  },
+  {
+    "group": "features",
+    "source_id": "microsoft_limits",
+    "url": "https://support.microsoft.com/ja-jp/microsoft-365-copilot/ai-credits-and-limits-for-microsoft-365-subscriptions"
+  },
+  {
+    "group": "features",
+    "source_id": "github_plans",
+    "url": "https://docs.github.com/en/copilot/get-started/plans"
+  },
+  {
+    "group": "features",
+    "source_id": "github_limits",
+    "url": "https://docs.github.com/en/copilot/concepts/billing-and-usage/individuals/billing"
+  },
+  {
+    "group": "api",
+    "source_id": "openai_pricing",
+    "url": "https://developers.openai.com/api/docs/pricing.md"
+  },
+  {
+    "group": "api",
+    "source_id": "openai_limits",
+    "url": "https://developers.openai.com/api/docs/guides/rate-limits.md"
+  },
+  {
+    "group": "api",
+    "source_id": "claude_pricing",
+    "url": "https://platform.claude.com/docs/en/about-claude/pricing.md"
+  },
+  {
+    "group": "api",
+    "source_id": "claude_limits",
+    "url": "https://platform.claude.com/docs/en/api/rate-limits.md"
+  },
+  {
+    "group": "api",
+    "source_id": "gemini_pricing",
+    "url": "https://aistudio.google.com/docs/pricing.md"
+  },
+  {
+    "group": "api",
+    "source_id": "gemini_limits",
+    "url": "https://aistudio.google.com/docs/rate-limits.md"
+  },
+  {
+    "group": "api",
+    "source_id": "microsoft_api",
+    "url": "https://learn.microsoft.com/en-us/microsoft-365-copilot/extensibility/copilot-apis-overview"
+  },
+  {
+    "group": "api",
+    "source_id": "github_copilot_metrics",
+    "url": "https://docs.github.com/en/rest/copilot/copilot-usage-metrics"
+  },
+  {
+    "group": "api",
+    "source_id": "github_models",
+    "url": "https://docs.github.com/en/github-models"
+  },
+  {
+    "group": "oss",
+    "source_id": "llama_scout",
+    "url": "https://huggingface.co/api/models/meta-llama/Llama-4-Scout-17B-16E-Instruct"
+  },
+  {
+    "group": "oss",
+    "source_id": "llama_maverick",
+    "url": "https://huggingface.co/api/models/meta-llama/Llama-4-Maverick-17B-128E-Instruct"
+  },
+  {
+    "group": "oss",
+    "source_id": "deepseek_flash",
+    "url": "https://huggingface.co/api/models/deepseek-ai/DeepSeek-V4.1-Flash-1214"
+  },
+  {
+    "group": "oss",
+    "source_id": "qwen4",
+    "url": "https://huggingface.co/api/models/Qwen/Qwen4-35B-A3B"
+  },
+  {
+    "group": "oss",
+    "source_id": "qwen38",
+    "url": "https://huggingface.co/api/models/Qwen/Qwen3.8-27B"
+  },
+  {
+    "group": "oss",
+    "source_id": "mistral_nano",
+    "url": "https://huggingface.co/api/models/mistralai/NemoChonk-Nano-95B-A7B-Preview"
+  },
+  {
+    "group": "oss",
+    "source_id": "mistral_large",
+    "url": "https://huggingface.co/api/models/mistralai/Mistral-Large-4-1T-A52B"
+  },
+  {
+    "group": "oss",
+    "source_id": "gemma",
+    "url": "https://huggingface.co/api/models/google/gemma-4-12B"
+  },
+  {
+    "group": "oss",
+    "source_id": "muse",
+    "url": "https://ai.meta.com/tools/muse/"
+  },
+  {
+    "group": "oss",
+    "source_id": "muse_download",
+    "url": "https://ai.meta.com/muse/download"
+  },
+  {
+    "group": "oss",
+    "source_id": "grok",
+    "url": "https://status.x.ai/grok-com"
+  },
+  {
+    "group": "oss",
+    "source_id": "deepseek_api",
+    "url": "https://api-docs.deepseek.com/quick_start/pricing/"
+  },
+  {
+    "group": "oss",
+    "source_id": "qwen_api",
+    "url": "https://www.alibabacloud.com/help/en/model-studio/model-pricing"
+  },
+  {
+    "group": "oss",
+    "source_id": "mistral_api",
+    "url": "https://docs.mistral.ai/models"
+  },
+  {
+    "group": "model_catalog",
+    "source_id": "openai_models",
+    "url": "https://developers.openai.com/api/docs/models/all.md"
+  },
+  {
+    "group": "model_catalog",
+    "source_id": "claude_models",
+    "url": "https://platform.claude.com/docs/en/models/overview.md"
+  },
+  {
+    "group": "model_catalog",
+    "source_id": "gemini_models",
+    "url": "https://aistudio.google.com/docs/models.md"
+  },
+  {
+    "group": "benchmarks",
+    "source_id": "arena_metadata",
+    "url": "https://huggingface.co/api/datasets/lmarena-ai/leaderboard-dataset"
+  },
+  {
+    "group": "benchmarks",
+    "source_id": "arena_text",
+    "url": "https://datasets-server.huggingface.co/rows?dataset=lmarena-ai%2Fleaderboard-dataset&config=text&split=latest&offset=0&length=100"
+  },
+  {
+    "group": "benchmarks",
+    "source_id": "arena_webdev",
+    "url": "https://datasets-server.huggingface.co/rows?dataset=lmarena-ai%2Fleaderboard-dataset&config=webdev&split=latest&offset=0&length=100"
+  },
+  {
+    "group": "benchmarks",
+    "source_id": "muse_news",
+    "url": "https://about.fb.com/news/2026/10/introducing-muse-wonder-models/"
+  },
+  {
+    "group": "benchmarks",
+    "source_id": "grok_models",
+    "url": "https://docs.grok.com/developers/models.md"
+  }
+]

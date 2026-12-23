@@ -1,0 +1,16 @@
+__pycache__/
+*.py[cod]
+.env
+.env.*
+!.env.example
+*.pem
+*.key
+*.keystore
+*.jks
+local.properties
+.review/
+review-output/
+review-bundle.json
+enriched-review-bundle.json
+snapshot.json
+snapshot-probe-output/
