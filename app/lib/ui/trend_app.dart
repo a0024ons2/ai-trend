@@ -2,24 +2,9 @@ import 'package:material_ui/material_ui.dart';
 import '../data/cache_client.dart';
 import '../data/snapshot.dart';
 import 'news_page.dart';
+import 'comparison_page.dart';
 import 'presentation.dart';
 export 'presentation.dart';
-
-String factState(String status) => switch (status) {
-  'verified' => '確認済み',
-  'needs_review' => '要確認',
-  'stale' => '前回確認値',
-  'not_applicable' => '対象外',
-  _ => '未確認',
-};
-
-String factValue(Fact? fact) {
-  if (fact == null) return '未確認';
-  final value = fact.value;
-  if (value == null) return factState(fact.status);
-  if (value is bool) return value ? '対応' : '非対応';
-  return value.toString();
-}
 
 class AiTrendApp extends StatelessWidget {
   const AiTrendApp({super.key, this.client = const CacheClient()});
@@ -134,7 +119,7 @@ class _TrendHomeState extends State<TrendHome> {
                     index: _tab,
                     children: [
                       NewsPage(snapshot: data),
-                      _ComparisonOverview(snapshot: data),
+                      ComparisonPage(snapshot: data),
                       _ModelOverview(snapshot: data),
                     ],
                   ),
@@ -254,59 +239,6 @@ class _EmptyData extends StatelessWidget {
       ),
     ),
   );
-}
-
-class _ComparisonOverview extends StatelessWidget {
-  const _ComparisonOverview({required this.snapshot});
-  final Snapshot snapshot;
-  @override
-  Widget build(BuildContext context) {
-    final theme = Theme.of(context);
-    final byId = {for (final service in snapshot.comparison) service.serviceId: service};
-    return ListView(
-      key: const PageStorageKey('comparison-list'),
-      padding: const EdgeInsets.fromLTRB(16,4,16,24),
-      children: [
-        Text('サービス一覧',style: theme.textTheme.titleLarge?.copyWith(fontWeight: FontWeight.w700)),
-        const SizedBox(height: 4),
-        Text('${snapshot.comparison.length}サービス',style: theme.textTheme.bodySmall),
-        const SizedBox(height: 12),
-        for (final id in services)
-          if (byId[id] != null)
-            _ServiceTile(service: byId[id]!),
-      ],
-    );
-  }
-}
-
-class _ServiceTile extends StatelessWidget {
-  const _ServiceTile({required this.service});
-  final Comparison service;
-  @override
-  Widget build(BuildContext context) {
-    final theme = Theme.of(context);
-    final fact = service.facts['CMP-01'];
-    final values = service.facts.values;
-    final verified = values.where((f) => f.status == 'verified').length;
-    return Card(
-      margin: const EdgeInsets.only(bottom: 10),
-      child: Padding(
-        padding: const EdgeInsets.all(16),
-        child: Column(crossAxisAlignment: CrossAxisAlignment.start,children: [
-          Text(service.name,style: theme.textTheme.titleMedium?.copyWith(fontWeight: FontWeight.w700)),
-          const SizedBox(height: 8),
-          Text(factValue(fact)),
-          const SizedBox(height: 7),
-          Wrap(spacing: 8,runSpacing: 4,children: [
-            if (fact != null) _Pill(factState(fact.status)),
-            Text('確認済み $verified/${values.length}項目'),
-            Text('料金 ${service.plans.length}プラン'),
-          ]),
-          if (fact?.checkedAt != null) Text('確認日：${jstDateTime(fact?.checkedAt)}',style: theme.textTheme.bodySmall),
-        ]),
-      ),
-    );
-  }
 }
 
 class _ModelOverview extends StatelessWidget {
