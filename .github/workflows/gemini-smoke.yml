@@ -1,0 +1,72 @@
+
+name: Gemini API smoke test
+
+on:
+  workflow_dispatch:
+
+permissions: {}
+
+jobs:
+  smoke:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 3
+    steps:
+      - name: Test Gemini API
+        env:
+          GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
+        run: |
+          python3 - <<'PY'
+          import json
+          import os
+          import urllib.request
+          import urllib.error
+
+          key = os.environ.get("GEMINI_API_KEY")
+          if not key:
+              raise SystemExit("FAIL: Secret missing")
+
+          class NoRedirect(urllib.request.HTTPRedirectHandler):
+              def redirect_request(self, req, fp, code, msg, headers, newurl):
+                  return None
+
+          url = (
+              "https://generativelanguage.googleapis.com"
+              "/v1beta/models/gemini-3.5-flash-lite:generateContent"
+          )
+          body = {
+              "contents": [
+                  {"parts": [{"text": "Reply with exactly the word OK."}]}
+              ],
+              "generationConfig": {"maxOutputTokens": 128}
+          }
+          req = urllib.request.Request(
+              url,
+              data=json.dumps(body).encode(),
+              headers={
+                  "Content-Type": "application/json",
+                  "x-goog-api-key": key
+              },
+              method="POST"
+          )
+          try:
+              with urllib.request.build_opener(NoRedirect()).open(
+                  req, timeout=30
+              ) as res:
+                  data = json.loads(res.read(65536))
+              text = "".join(
+                  p.get("text", "")
+                  for c in data.get("candidates", [])
+                  for p in c.get("content", {}).get("parts", [])
+                  if not p.get("thought", False)
+              ).strip()
+          except urllib.error.HTTPError as e:
+              raise SystemExit(f"FAIL: HTTP {e.code}")
+          except Exception:
+              raise SystemExit("FAIL: Network or response error")
+
+          if text != "OK":
+              raise SystemExit("FAIL: Unexpected response")
+
+          print("PASS: Gemini API connection successful")
+          PY
