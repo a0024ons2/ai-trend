@@ -1,0 +1,104 @@
+<?xml version="1.0" encoding="utf-8"?>
+<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    android:id="@+id/widget_root"
+    android:layout_width="match_parent"
+    android:layout_height="match_parent"
+    android:orientation="vertical"
+    android:background="@drawable/ai_trend_widget_background"
+    android:padding="9dp">
+    <TextView android:id="@+id/widget_title"
+        android:layout_width="match_parent" android:layout_height="wrap_content"
+        android:text="AI Trend" android:textColor="#FFFFFF" android:textSize="15sp"
+        android:textStyle="bold" android:maxLines="1" android:ellipsize="end" />
+    <TextView android:id="@+id/widget_generation"
+        android:layout_width="match_parent" android:layout_height="wrap_content"
+        android:text="データ未取得" android:textColor="#D3DFE5" android:textSize="11sp"
+        android:maxLines="1" android:ellipsize="end" />
+    <TextView android:id="@+id/widget_status"
+        android:layout_width="match_parent" android:layout_height="wrap_content"
+        android:text="アプリでデータを取得" android:textColor="#FBE1A2" android:textSize="11sp"
+        android:maxLines="1" android:ellipsize="end" />
+    <LinearLayout android:id="@+id/widget_row_gpt"
+        android:layout_width="match_parent" android:layout_height="0dp"
+        android:layout_weight="1" android:orientation="horizontal" android:gravity="center_vertical">
+        <TextView android:id="@+id/widget_label_gpt"
+            android:layout_width="76dp" android:layout_height="wrap_content"
+            android:text="GPT" android:textColor="#AAE5E4" android:textStyle="bold"
+            android:textSize="11sp" android:maxLines="1" android:ellipsize="end" />
+        <TextView android:id="@+id/widget_news_gpt"
+            android:layout_width="0dp" android:layout_height="wrap_content"
+            android:layout_weight="1" android:text="未確認"
+            android:textColor="#FFFFFF" android:textSize="12sp"
+            android:maxLines="1" android:ellipsize="end" />
+    </LinearLayout>
+    <LinearLayout android:id="@+id/widget_row_claude"
+        android:layout_width="match_parent" android:layout_height="0dp"
+        android:layout_weight="1" android:orientation="horizontal" android:gravity="center_vertical">
+        <TextView android:id="@+id/widget_label_claude"
+            android:layout_width="76dp" android:layout_height="wrap_content"
+            android:text="Claude" android:textColor="#AAE5E4" android:textStyle="bold"
+            android:textSize="11sp" android:maxLines="1" android:ellipsize="end" />
+        <TextView android:id="@+id/widget_news_claude"
+            android:layout_width="0dp" android:layout_height="wrap_content"
+            android:layout_weight="1" android:text="未確認"
+            android:textColor="#FFFFFF" android:textSize="12sp"
+            android:maxLines="1" android:ellipsize="end" />
+    </LinearLayout>
+    <LinearLayout android:id="@+id/widget_row_gemini"
+        android:layout_width="match_parent" android:layout_height="0dp"
+        android:layout_weight="1" android:orientation="horizontal" android:gravity="center_vertical">
+        <TextView android:id="@+id/widget_label_gemini"
+            android:layout_width="76dp" android:layout_height="wrap_content"
+            android:text="Gemini" android:textColor="#AAE5E4" android:textStyle="bold"
+            android:textSize="11sp" android:maxLines="1" android:ellipsize="end" />
+        <TextView android:id="@+id/widget_news_gemini"
+            android:layout_width="0dp" android:layout_height="wrap_content"
+            android:layout_weight="1" android:text="未確認"
+            android:textColor="#FFFFFF" android:textSize="12sp"
+            android:maxLines="1" android:ellipsize="end" />
+    </LinearLayout>
+    <LinearLayout android:id="@+id/widget_row_copilot"
+        android:layout_width="match_parent" android:layout_height="0dp"
+        android:layout_weight="1" android:orientation="horizontal" android:gravity="center_vertical">
+        <TextView android:id="@+id/widget_label_copilot"
+            android:layout_width="76dp" android:layout_height="wrap_content"
+            android:text="Copilot" android:textColor="#AAE5E4" android:textStyle="bold"
+            android:textSize="11sp" android:maxLines="1" android:ellipsize="end" />
+        <TextView android:id="@+id/widget_news_copilot"
+            android:layout_width="0dp" android:layout_height="wrap_content"
+            android:layout_weight="1" android:text="未確認"
+            android:textColor="#FFFFFF" android:textSize="12sp"
+            android:maxLines="1" android:ellipsize="end" />
+    </LinearLayout>
+    <LinearLayout android:id="@+id/widget_row_llm_oss"
+        android:layout_width="match_parent" android:layout_height="0dp"
+        android:layout_weight="1" android:orientation="horizontal" android:gravity="center_vertical">
+        <TextView android:id="@+id/widget_label_llm_oss"
+            android:layout_width="76dp" android:layout_height="wrap_content"
+            android:text="LLM・OSS" android:textColor="#AAE5E4" android:textStyle="bold"
+            android:textSize="11sp" android:maxLines="1" android:ellipsize="end" />
+        <TextView android:id="@+id/widget_news_llm_oss"
+            android:layout_width="0dp" android:layout_height="wrap_content"
+            android:layout_weight="1" android:text="未確認"
+            android:textColor="#FFFFFF" android:textSize="12sp"
+            android:maxLines="1" android:ellipsize="end" />
+    </LinearLayout>
+    <LinearLayout android:layout_width="match_parent" android:layout_height="wrap_content"
+        android:orientation="horizontal" android:paddingTop="4dp">
+        <TextView android:id="@+id/widget_nav_news"
+            android:layout_width="0dp" android:layout_height="32dp"
+            android:layout_weight="1" android:gravity="center" android:text="ニュース"
+            android:textColor="#AAE5E4" android:textStyle="bold" android:textSize="12sp"
+            android:maxLines="1" android:ellipsize="end" />
+        <TextView android:id="@+id/widget_nav_comparison"
+            android:layout_width="0dp" android:layout_height="32dp"
+            android:layout_weight="1" android:gravity="center" android:text="比較"
+            android:textColor="#AAE5E4" android:textStyle="bold" android:textSize="12sp"
+            android:maxLines="1" android:ellipsize="end" />
+        <TextView android:id="@+id/widget_nav_oss"
+            android:layout_width="0dp" android:layout_height="32dp"
+            android:layout_weight="1" android:gravity="center" android:text="LLM・OSS"
+            android:textColor="#AAE5E4" android:textStyle="bold" android:textSize="12sp"
+            android:maxLines="1" android:ellipsize="end" />
+    </LinearLayout>
+</LinearLayout>

@@ -1,4 +1,5 @@
 import 'package:material_ui/material_ui.dart';
+import 'package:flutter/services.dart';
 import '../data/cache_client.dart';
 import '../data/settings_client.dart';
 import '../data/snapshot.dart';
@@ -78,6 +79,7 @@ class TrendHome extends StatefulWidget {
 }
 
 class _TrendHomeState extends State<TrendHome> {
+  static const _widgetRoute = MethodChannel('com.a0024ons2.ai_trend/widget-route');
   int _tab = 0;
   Snapshot? _snapshot;
   DateTime? _lastSuccess;
@@ -88,6 +90,35 @@ class _TrendHomeState extends State<TrendHome> {
   void initState() {
     super.initState();
     _readInitial();
+    _widgetRoute.setMethodCallHandler((call) async {
+      if (call.method == 'routeAvailable') await _takeWidgetRoute();
+    });
+    _takeWidgetRoute();
+  }
+
+  Future<void> _takeWidgetRoute() async {
+    try {
+      final route = await _widgetRoute.invokeMethod<String>('takeRoute');
+      final index = switch (route) {
+        'news' => 0, 'comparison' => 1, 'oss' => 2, _ => null,
+      };
+      if (index != null && mounted) {
+        WidgetsBinding.instance.addPostFrameCallback((_) {
+          if (!mounted) return;
+          Navigator.of(context).popUntil((r) => r.isFirst);
+          setState(() => _tab = index);
+        });
+        WidgetsBinding.instance.ensureVisualUpdate();
+      }
+    } catch (_) {
+      // Unsupported channel or invalid route is ignored.
+    }
+  }
+
+  @override
+  void dispose() {
+    _widgetRoute.setMethodCallHandler(null);
+    super.dispose();
   }
 
   Future<void> _readInitial() async {

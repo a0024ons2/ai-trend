@@ -14,9 +14,37 @@ class MainActivity : FlutterActivity() {
         private const val CHANNEL = "com.a0024ons2.ai_trend/cache"
     }
 
+    private var pendingWidgetRoute: String? = null
+    private var widgetRouteChannel: MethodChannel? = null
+
+    private fun consumeWidgetIntent(incoming: Intent?) {
+        val target = incoming?.getStringExtra(WIDGET_ROUTE_EXTRA)
+        incoming?.removeExtra(WIDGET_ROUTE_EXTRA)
+        if (target in WIDGET_ROUTES) pendingWidgetRoute = target
+    }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        setIntent(intent)
+        consumeWidgetIntent(intent)
+        if (pendingWidgetRoute != null) widgetRouteChannel?.invokeMethod("routeAvailable", null)
+    }
+
     override fun configureFlutterEngine(flutterEngine: FlutterEngine) {
         super.configureFlutterEngine(flutterEngine)
         val appContext = applicationContext
+        consumeWidgetIntent(intent)
+        widgetRouteChannel = MethodChannel(flutterEngine.dartExecutor.binaryMessenger,
+            "com.a0024ons2.ai_trend/widget-route")
+        widgetRouteChannel?.setMethodCallHandler { call, result ->
+            if (call.method == "takeRoute") {
+                val target = pendingWidgetRoute
+                pendingWidgetRoute = null
+                result.success(target)
+            } else {
+                result.notImplemented()
+            }
+        }
         MethodChannel(flutterEngine.dartExecutor.binaryMessenger, "com.a0024ons2.ai_trend/settings")
             .setMethodCallHandler { call, result ->
                 try {
@@ -62,6 +90,8 @@ class MainActivity : FlutterActivity() {
                         try {
                             val repo = CacheRepository(appContext)
                             val answer = if (call.method == "read") repo.read() else repo.refresh()
+                            if (call.method == "refresh") WidgetRenderer.enqueue(appContext, answer["state"] as? String)
+                            else WidgetRenderer.enqueue(appContext)
                             runOnUiThread { result.success(answer) }
                         } catch (_: Exception) {
                             runOnUiThread { result.error("cache_error","Cache initialization failed",null) }
