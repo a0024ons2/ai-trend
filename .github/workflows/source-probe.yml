@@ -39,3 +39,279 @@ jobs:
           @dataclass(frozen=True)
           class Source:
               id: str
+              category: str
+              kind: str
+              url: str
+
+          # Candidate URLs only: eligibility for ongoing collection is not yet approved.
+          SOURCES = (
+              Source("openai_news", "gpt", "feed", "https://openai.com/news/rss.xml"),
+              Source("openai_news_page", "gpt", "news", "https://openai.com/news/"),
+              Source("anthropic_news", "claude", "news", "https://www.anthropic.com/news"),
+              Source("google_ai", "gemini", "news", "https://blog.google/innovation-and-ai/technology/ai/"),
+              Source("microsoft_blog", "copilot", "feed", "https://blogs.microsoft.com/feed/"),
+              Source("github_changelog", "copilot", "feed", "https://blog.github.com/changelog/feed/"),
+              Source("meta_news", "llm_oss", "feed", "https://about.fb.com/news/feed/"),
+              Source("meta_news_page", "llm_oss", "news", "https://about.fb.com/news/"),
+              Source("hf_models", "llm_oss", "models", "https://huggingface.co/api/models?sort=createdAt&direction=-1&limit=10"),
+              Source("openai_pricing", "gpt", "spec", "https://chatgpt.com/pricing/"),
+              Source("claude_pricing", "claude", "spec", "https://claude.com/pricing"),
+              Source("gemini_api_pricing", "gemini", "spec", "https://aistudio.google.com/docs/pricing"),
+              Source("copilot_pricing", "copilot", "spec", "https://www.microsoft.com/microsoft-365/copilot"),
+          )
+
+          class NoRedirect(HTTPRedirectHandler):
+              def redirect_request(self, req, fp, code, msg, headers, newurl):
+                  return None
+
+          OPENER = build_opener(NoRedirect())
+          ROBOTS = {}
+          LAST_REQUEST = {}
+          ALLOWED_HOSTS = {urlsplit(s.url).hostname for s in SOURCES}
+
+          def safe_url(value):
+              try:
+                  p = urlsplit(value)
+                  return (p.scheme == "https" and p.hostname in ALLOWED_HOSTS
+                          and not p.username and not p.password and p.port in (None, 443))
+              except (TypeError, ValueError):
+                  return False
+
+          def fetch(url):
+              if not safe_url(url):
+                  raise ValueError("unapproved URL")
+              host = urlsplit(url).hostname
+              time.sleep(max(0, 1 - (time.monotonic() - LAST_REQUEST.get(host, -100))))
+              LAST_REQUEST[host] = time.monotonic()
+              req = Request(url, headers={"User-Agent": AGENT, "Accept": "application/rss+xml, application/atom+xml, application/json, text/html, */*;q=0.1"})
+              with OPENER.open(req, timeout=TIMEOUT) as res:
+                  raw = res.read(MAX_BYTES + 1)
+                  if res.status != 200 or len(raw) > MAX_BYTES:
+                      raise ValueError("unexpected response or size")
+                  return raw, res.headers.get_content_type()
+
+          def permitted(url):
+              host = urlsplit(url).hostname
+              if host not in ROBOTS:
+                  try:
+                      raw, mime = fetch("https://" + host + "/robots.txt")
+                      if mime not in ("text/plain", "application/octet-stream") or raw.lstrip().startswith(b"<"):
+                          raise ValueError("unexpected robots format")
+                  except HTTPError as exc:
+                      if exc.code in (404, 410):
+                          ROBOTS[host] = None
+                      else:
+                          raise
+                  else:
+                      robot = RobotFileParser()
+                      robot.parse(raw.decode("utf-8-sig").splitlines())
+                      ROBOTS[host] = robot
+              robot = ROBOTS[host]
+              return robot is None or robot.can_fetch(AGENT, url)
+
+          def date_value(value):
+              if not isinstance(value, str) or not value.strip():
+                  return None
+              value = value.strip()
+              try:
+                  if re.fullmatch(r"\d{4}-\d{2}-\d{2}", value):
+                      return {"value": datetime.strptime(value, "%Y-%m-%d").date().isoformat(), "precision": "day"}
+                  try:
+                      dt = datetime.fromisoformat(value.replace("Z", "+00:00"))
+                  except ValueError:
+                      dt = parsedate_to_datetime(value)
+                  if dt.tzinfo is None:
+                      return None
+                  return {"value": dt.astimezone(timezone.utc).isoformat(), "precision": "time"}
+              except (ValueError, TypeError, OverflowError):
+                  return None
+
+          def record(title, url, date, base):
+              if not isinstance(title, str) or not isinstance(url, str):
+                  return None
+              url = urljoin(base, url.strip())
+              if not title.strip() or not safe_url(url):
+                  return None
+              return {"title": " ".join(title.split())[:250], "url": url, "date": date_value(date)}
+
+          def unique(records):
+              found = {}
+              for r in records:
+                  if r and (r["url"] not in found or (not found[r["url"]]["date"] and r["date"])):
+                      found[r["url"]] = r
+              return list(found.values())
+
+          def read_feed(raw, base):
+              # Reject DTDs/entity declarations; no hostile XML expansion accepted.
+              decoded = raw.decode("utf-8-sig")
+              if re.search(r"<!\s*(DOCTYPE|ENTITY)\b", decoded, re.I):
+                  raise ValueError("unsafe XML declaration")
+              root = ET.fromstring(decoded)
+              def local(tag):
+                  return tag.rsplit("}", 1)[-1]
+              def field(node, name):
+                  return next((el.text for el in node if local(el.tag) == name), None)
+              results = []
+              for node in root.iter():
+                  if local(node.tag) not in ("item", "entry"):
+                      continue
+                  url = next((el.get("href") or el.text for el in node if local(el.tag) == "link" and el.get("rel", "alternate") == "alternate"), None)
+                  # An Atom 'updated' value is not a publication date.
+                  date = field(node, "pubDate") or field(node, "published")
+                  results.append(record(field(node, "title"), url, date, base))
+              return unique(results)
+
+          class PageParser(HTMLParser):
+              def __init__(self):
+                  super().__init__(convert_charrefs=True)
+                  self.in_title = False
+                  self.title = ""
+                  self.in_json = False
+                  self.buffer = []
+                  self.jsonld = []
+
+              def handle_starttag(self, tag, attrs):
+                  values = dict(attrs)
+                  if tag == "title":
+                      self.in_title = True
+                  if tag == "script" and values.get("type", "").lower() == "application/ld+json":
+                      self.in_json = True
+                      self.buffer = []
+
+              def handle_data(self, data):
+                  if self.in_title:
+                      self.title += data
+                  if self.in_json:
+                      self.buffer.append(data)
+
+              def handle_endtag(self, tag):
+                  if tag == "title":
+                      self.in_title = False
+                  if tag == "script" and self.in_json:
+                      self.in_json = False
+                      try:
+                          self.jsonld.append(json.loads("".join(self.buffer)))
+                      except (ValueError, RecursionError):
+                          pass
+
+          def article_nodes(node, depth=0):
+              if depth > 30:
+                  return
+              if isinstance(node, dict):
+                  types = node.get("@type", [])
+                  types = types if isinstance(types, list) else [types]
+                  if any(t in ("NewsArticle", "Article", "BlogPosting", "TechArticle") for t in types):
+                      yield node
+                  for child in node.values():
+                      yield from article_nodes(child, depth+1)
+              elif isinstance(node, list):
+                  for child in node:
+                      yield from article_nodes(child, depth+1)
+
+          def page_titles(raw, base):
+              p = PageParser()
+              p.feed(raw.decode("utf-8", errors="replace"))
+              records = []
+              for node in article_nodes(p.jsonld):
+                  url = node.get("url") or node.get("mainEntityOfPage")
+                  if isinstance(url, dict):
+                      url = url.get("@id")
+                  records.append(record(node.get("headline") or node.get("name"), url, node.get("datePublished"), base))
+              return " ".join(p.title.split())[:250], unique(records)
+
+          def read_models(raw, base):
+              data = json.loads(raw)
+              if not isinstance(data, list):
+                  raise ValueError("unexpected models format")
+              records = []
+              for obj in data[:10]:
+                  if not isinstance(obj, dict):
+                      continue
+                  model = obj.get("id") or obj.get("modelId")
+                  if not isinstance(model, str) or not re.fullmatch(r"[\w.-]+/[\w.-]+", model):
+                      continue
+                  # This is repository creation, not release date or OSS evidence.
+                  records.append(record(model, "https://huggingface.co/" + model, obj.get("createdAt"), base))
+              return unique(records)
+
+          def probe(source):
+              result = {"id": source.id, "category": source.category, "kind": source.kind, "status": "unconfirmed"}
+              try:
+                  if not permitted(source.url):
+                      result["status"] = "robots_disallowed"
+                      return result
+                  raw, mime = fetch(source.url)
+                  result["mime"] = mime
+                  result["bytes"] = len(raw)
+                  if source.kind == "feed":
+                      records = read_feed(raw, source.url)
+                  elif source.kind == "models":
+                      records = read_models(raw, source.url)
+                  else:
+                      title, records = page_titles(raw, source.url)
+                      if source.kind == "spec":
+                          result["status"] = "reachable_only" if title else "no_page_title"
+                          return result
+                  result["count"] = len(records)
+                  result["dated_count"] = sum(r["date"] is not None for r in records)
+                  result["status"] = "metadata_found" if records else "no_metadata"
+                  if source.kind == "models":
+                      result["date_meaning"] = "repository_created_at"
+                  else:
+                      result["date_meaning"] = "published_at"
+              except HTTPError as e:
+                  result["status"] = "http_error"
+                  result["http_status"] = e.code
+              except (URLError, TimeoutError):
+                  result["status"] = "network_error"
+              except (ValueError, ET.ParseError, RecursionError, UnicodeError):
+                  result["status"] = "invalid_response"
+              return result
+
+          def main():
+              # No article body, title, URL parameters, secrets, or response errors in public logs.
+              for source in SOURCES:
+                  print(json.dumps(probe(source), ensure_ascii=False), flush=True)
+
+          if __name__ == "__main__":
+              main()
+          AI_TREND_PROBE_PY
+          cat > tests/test_source_probe.py <<'AI_TREND_TEST_PY'
+          import unittest
+          from tools import source_probe as p
+
+          class SourceProbeTests(unittest.TestCase):
+              def test_rss(self):
+                  raw = b"""<rss><channel><item><title>Test</title><link>https://openai.com/test</link><pubDate>Tue, 22 Dec 2026 10:00:00 +0900</pubDate></item></channel></rss>"""
+                  data = p.read_feed(raw, "https://openai.com/news/")
+                  self.assertEqual(len(data), 1)
+                  self.assertEqual(data[0]["date"]["value"], "2026-12-22T01:00:00+00:00")
+
+              def test_atom_updated_is_not_publication(self):
+                  raw = b"""<feed xmlns="http://www.w3.org/2005/Atom"><entry><title>Test</title><link href="https://openai.com/test"/><updated>2026-12-22T00:00:00Z</updated></entry></feed>"""
+                  self.assertIsNone(p.read_feed(raw, "https://openai.com/news/")[0]["date"])
+
+              def test_reject_unsafe_xml(self):
+                  with self.assertRaises(ValueError):
+                      p.read_feed(b'<!DOCTYPE r [<!ENTITY t "test">]><r/>', "https://openai.com/news/")
+
+              def test_jsonld(self):
+                  raw = b"""<title>News</title><script type="application/ld+json">{"@graph":[{"@type":"NewsArticle","headline":"test","url":"/news/test","datePublished":"2026-12-22"}]}</script>"""
+                  title, records = p.page_titles(raw, "https://openai.com/news/")
+                  self.assertEqual(title, "News")
+                  self.assertEqual(records[0]["date"]["precision"], "day")
+
+              def test_reject_bad_urls(self):
+                  for url in ("http://openai.com", "https://evil.example/", "https://openai.com@evil.example/", "https://openai.com:444/"):
+                      self.assertFalse(p.safe_url(url))
+
+              def test_date(self):
+                  self.assertIsNone(p.date_value("2026-12-22T10:00:00"))
+                  self.assertIsNone(p.date_value("2026-02-30"))
+
+              def test_models(self):
+                  raw = b'[{"id":"org/model","createdAt":"2026-12-22T00:00:00Z"},{"id":"bad/path/extra"}]'
+                  self.assertEqual(len(p.read_models(raw, "https://huggingface.co/api/models")), 1)
+          AI_TREND_TEST_PY
+          python3 -m unittest discover -s tests -v
+          python3 tools/source_probe.py
