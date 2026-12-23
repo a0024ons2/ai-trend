@@ -48,7 +48,10 @@ jobs:
               Source("openai_news", "gpt", "feed", "https://openai.com/news/rss.xml"),
               Source("openai_news_page", "gpt", "news", "https://openai.com/news/"),
               Source("anthropic_news", "claude", "news", "https://www.anthropic.com/news"),
+              Source("claude_changelog", "claude", "feed", "https://claude.com/changelog/rss.xml"),
               Source("google_ai", "gemini", "news", "https://blog.google/innovation-and-ai/technology/ai/"),
+              Source("google_rss", "gemini", "feed", "https://blog.google/rss/"),
+              Source("gemini_release_notes", "gemini", "news", "https://gemini.google/release-notes/"),
               Source("microsoft_blog", "copilot", "feed", "https://blogs.microsoft.com/feed/"),
               Source("github_changelog", "copilot", "feed", "https://blog.github.com/changelog/feed/"),
               Source("meta_news", "llm_oss", "feed", "https://about.fb.com/news/feed/"),
@@ -57,7 +60,7 @@ jobs:
               Source("openai_pricing", "gpt", "spec", "https://chatgpt.com/pricing/"),
               Source("claude_pricing", "claude", "spec", "https://claude.com/pricing"),
               Source("gemini_api_pricing", "gemini", "spec", "https://aistudio.google.com/docs/pricing"),
-              Source("copilot_pricing", "copilot", "spec", "https://www.microsoft.com/microsoft-365/copilot"),
+              Source("copilot_pricing", "copilot", "spec", "https://www.microsoft.com/ja-jp/copilot/pricing/individuals"),
           )
 
           class NoRedirect(HTTPRedirectHandler):
