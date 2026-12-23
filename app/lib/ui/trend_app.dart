@@ -1,21 +1,9 @@
 import 'package:material_ui/material_ui.dart';
 import '../data/cache_client.dart';
 import '../data/snapshot.dart';
-
-String jstDateTime(DateTime? value) {
-  if (value == null) return '未取得';
-  final t = value.toUtc().add(const Duration(hours: 9));
-  String two(int n) => n.toString().padLeft(2, '0');
-  return '${t.year}/${two(t.month)}/${two(t.day)} ${two(t.hour)}:${two(t.minute)}';
-}
-
-const categoryNames = {
-  'gpt': 'GPT',
-  'claude': 'Claude',
-  'gemini': 'Gemini',
-  'copilot': 'Copilot',
-  'llm_oss': 'その他LLM・OSS',
-};
+import 'news_page.dart';
+import 'presentation.dart';
+export 'presentation.dart';
 
 String factState(String status) => switch (status) {
   'verified' => '確認済み',
@@ -145,7 +133,7 @@ class _TrendHomeState extends State<TrendHome> {
                   : IndexedStack(
                     index: _tab,
                     children: [
-                      _NewsOverview(snapshot: data),
+                      NewsPage(snapshot: data),
                       _ComparisonOverview(snapshot: data),
                       _ModelOverview(snapshot: data),
                     ],
@@ -266,88 +254,6 @@ class _EmptyData extends StatelessWidget {
       ),
     ),
   );
-}
-
-class _NewsOverview extends StatefulWidget {
-  const _NewsOverview({required this.snapshot});
-  final Snapshot snapshot;
-  @override
-  State<_NewsOverview> createState()=>_NewsOverviewState();
-}
-
-class _NewsOverviewState extends State<_NewsOverview> {
-  bool _weekly = false;
-  @override
-  Widget build(BuildContext context) {
-    final s = widget.snapshot;
-    final articles = _weekly ? s.weekly : s.daily;
-    final theme = Theme.of(context);
-    return ListView(
-      key: const PageStorageKey('news-list'),
-      padding: const EdgeInsets.fromLTRB(16,4,16,24),
-      children: [
-        Wrap(
-          spacing: 8,
-          runSpacing: 4,
-          children: [
-            ChoiceChip(key: const Key('daily'),label: Text('Daily  ${s.daily.length}件'),
-              selected: !_weekly,onSelected: (_) => setState(() => _weekly = false)),
-            ChoiceChip(key: const Key('weekly'),label: Text('Weekly  ${s.weekly.length}件'),
-              selected: _weekly,onSelected: (_) => setState(() => _weekly = true)),
-          ],
-        ),
-        Padding(
-          padding: const EdgeInsets.symmetric(vertical: 10),
-          child: Text(_weekly ? '直近7日間の重要ニュース' : '直近24時間のニュース',
-            style: theme.textTheme.titleMedium?.copyWith(fontWeight: FontWeight.w700)),
-        ),
-        if (articles.isEmpty)
-          Text(s.status == 'partial' ? '対象記事なし・取得不足あり' : '重要な更新なし（取得範囲内）'),
-        for (final article in articles) _NewsTile(article: article),
-      ],
-    );
-  }
-}
-
-class _NewsTile extends StatelessWidget {
-  const _NewsTile({required this.article});
-  final Article article;
-  @override
-  Widget build(BuildContext context) {
-    final theme = Theme.of(context);
-    final isSummaryTitle = article.title.startsWith('要約：');
-    return Container(
-      margin: const EdgeInsets.only(bottom: 10),
-      padding: const EdgeInsets.all(14),
-      decoration: BoxDecoration(
-        border: Border.all(color: theme.colorScheme.outlineVariant),
-        borderRadius: BorderRadius.circular(14),
-      ),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          Wrap(
-            spacing: 7, runSpacing: 4, crossAxisAlignment: WrapCrossAlignment.center,
-            children: [
-              _Pill(categoryNames[article.category] ?? article.category),
-              _Pill(article.importance == 'high' ? '重要度：高' : '重要度：中',strong: article.importance == 'high'),
-              Text(jstDateTime(article.publishedAt),style: theme.textTheme.bodySmall),
-            ],
-          ),
-          const SizedBox(height: 9),
-          Text(isSummaryTitle ? article.summary : article.title,
-            style: theme.textTheme.titleMedium?.copyWith(fontWeight: FontWeight.w600,height: 1.4)),
-          if (!isSummaryTitle && article.title != article.summary) ...[
-            const SizedBox(height: 5),
-            Text(article.summary,style: theme.textTheme.bodyMedium),
-          ],
-          const SizedBox(height: 8),
-          Text('${article.url.host}${article.summaryOrigin == 'ai' ? ' ・ AI要約' : ''}',
-            style: theme.textTheme.bodySmall?.copyWith(color: theme.colorScheme.onSurfaceVariant)),
-        ],
-      ),
-    );
-  }
 }
 
 class _ComparisonOverview extends StatelessWidget {
