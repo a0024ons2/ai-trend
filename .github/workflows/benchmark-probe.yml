@@ -1,0 +1,479 @@
+name: AI Trend benchmark probe
+on:
+  workflow_dispatch:
+permissions: {}
+concurrency:
+  group: benchmark-probe
+  cancel-in-progress: false
+jobs:
+  probe:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - name: Prepare model and benchmark parsers and test offline
+        run: |
+          set -eu
+          cat > collect.py <<'AI_TREND_TRANSPORT_PY'
+          import hashlib
+          import json
+          import re
+          import time
+          import unicodedata
+          from datetime import datetime, timezone
+          from decimal import Decimal, InvalidOperation
+          from html.parser import HTMLParser
+          from urllib.request import Request, build_opener, HTTPRedirectHandler
+          from urllib.error import HTTPError, URLError
+          from urllib.robotparser import RobotFileParser
+          from urllib.parse import urlsplit, urljoin, parse_qsl
+
+          # URLs are fixed; do not fetch links from page content.
+          SOURCES=(
+              ("openai_models","openai","https://developers.openai.com/api/docs/models/all.md"),
+              ("claude_models","claude","https://platform.claude.com/docs/en/models/overview.md"),
+              ("gemini_models","gemini","https://aistudio.google.com/docs/models.md"),
+          )
+          DATASET="lmarena-ai/leaderboard-dataset"
+          ARENA_CONFIGS=("text","webdev")
+          AGENT = "AITrendSourceProbe/0.1"
+          MAX_BYTES = 3_000_000
+          MAX_BLOCKS = 8000
+
+          class NoRedirect(HTTPRedirectHandler):
+              def redirect_request(self, req, fp, code, msg, headers, newurl):
+                  return None
+
+          OPENER = build_opener(NoRedirect())
+
+          # Explicit host + path policies. Redirects to authentication, unrelated pages or other hosts stop.
+          POLICY={
+              "openai_models":{"developers.openai.com":r"/api/docs/models/all(?:\.md)?/?"},
+              "claude_models":{"platform.claude.com":r"/docs/en/(?:about-claude/)?models/overview(?:\.md)?/?"},
+              "gemini_models":{"aistudio.google.com":r"/docs/models(?:\.md)?/?","ai.google.dev":r"/gemini-api/docs/models(?:\.md)?/?"},
+              "arena_metadata":{"huggingface.co":r"/api/datasets/lmarena-ai/leaderboard-dataset/?"},
+              "arena_rows":{"datasets-server.huggingface.co":r"/rows"},
+          }
+          MAX_REDIRECTS = 3
+          REDIRECTS = {301,302,303,307,308}
+          SAFE_QUERY = {"hl","lang","locale"}
+
+          class FetchBlocked(ValueError):
+              pass
+
+          def validate_url(source_id, url, robots=False):
+              p = urlsplit(url)
+              host_rules = POLICY[source_id]
+              if p.scheme != "https" or p.hostname not in host_rules or p.username or p.password or p.port not in (None,443) or p.fragment:
+                  raise FetchBlocked("redirect_blocked")
+              if any(ord(c)<32 or ord(c)==127 for c in url) or len(url)>1500 or "\\" in url:
+                  raise FetchBlocked("redirect_blocked")
+              if robots:
+                  if p.path != "/robots.txt" or p.query:
+                      raise FetchBlocked("robots_redirect_blocked")
+              else:
+                  if not re.fullmatch(host_rules[p.hostname],p.path,re.I):
+                      raise FetchBlocked("redirect_path_blocked")
+                  query=parse_qsl(p.query,keep_blank_values=True)
+                  if source_id=="arena_rows":
+                      q=dict(query)
+                      if len(query)!=len(q) or set(q)!={"dataset","config","split","offset","length"} or q["dataset"]!=DATASET or q["config"] not in ARENA_CONFIGS or q["split"]!="latest" or q["offset"]!="0" or q["length"]!="100":
+                          raise FetchBlocked("dataset_query_blocked")
+                  else:
+                      for k,v in query:
+                          if k not in SAFE_QUERY or not re.fullmatch(r"[A-Za-z-]{1,12}",v):
+                              raise FetchBlocked("redirect_query_blocked")
+              return url
+
+          def get(url,max_bytes):
+              req=Request(url,headers={"User-Agent":AGENT,"Accept-Language":"ja,en;q=0.8"})
+              with OPENER.open(req,timeout=20) as response:
+                  b=response.read(max_bytes+1)
+                  if response.status!=200 or len(b)>max_bytes:
+                      raise ValueError("response bounds")
+                  return b,response.headers.get_content_type()
+
+          def fetch_chain(source_id,url,max_bytes,robots=False,check_robots=None,requester=get):
+              current=url
+              seen=set()
+              for hops in range(MAX_REDIRECTS+1):
+                  validate_url(source_id,current,robots)
+                  if current in seen:
+                      raise FetchBlocked("redirect_loop")
+                  seen.add(current)
+                  if not robots and check_robots is not None and not check_robots(source_id,current):
+                      raise FetchBlocked("robots_disallowed")
+                  try:
+                      data,mime=requester(current,max_bytes)
+                      return data,mime,current,hops
+                  except HTTPError as exc:
+                      if exc.code not in REDIRECTS:
+                          raise
+                      if hops==MAX_REDIRECTS:
+                          raise FetchBlocked("redirect_limit")
+                      target=exc.headers.get("Location")
+                      if not target:
+                          raise FetchBlocked("redirect_missing_location")
+                      current=urljoin(current,target)
+              raise FetchBlocked("redirect_limit")
+
+          ROBOTS_CACHE={}
+          def allowed(source_id,url):
+              host=urlsplit(url).hostname
+              key=(source_id,host)
+              if key not in ROBOTS_CACHE:
+                  try:
+                      data,mime,_,_=fetch_chain(source_id,"https://"+host+"/robots.txt",256000,robots=True)
+                  except HTTPError as exc:
+                      if exc.code in (404,410):
+                          ROBOTS_CACHE[key]=None
+                          return True
+                      raise
+                  if mime not in ("text/plain","application/octet-stream") or data.lstrip().startswith(b"<"):
+                      raise FetchBlocked("robots_format")
+                  parser=RobotFileParser()
+                  parser.parse(data.decode("utf-8-sig").splitlines())
+                  ROBOTS_CACHE[key]=parser
+              parser=ROBOTS_CACHE[key]
+              return parser is None or parser.can_fetch(AGENT,url)
+
+          def norm(s):
+              return " ".join(unicodedata.normalize("NFKC", s).split())
+
+          class VisibleBlocks(HTMLParser):
+              # Flush at structural boundaries, but preserve inline currency/amount/billing labels.
+              BLOCK = set("h1 h2 h3 h4 h5 h6 p li td th tr div section article br main".split())
+              SKIP = set("script style noscript template svg nav footer".split())
+              def __init__(self):
+                  super().__init__(convert_charrefs=True)
+                  self.parts, self.blocks, self.hidden = [], [], []
+              def flush(self):
+                  value = norm(" ".join(self.parts))
+                  self.parts.clear()
+                  if value:
+                      if len(self.blocks) >= MAX_BLOCKS:
+                          raise ValueError("block limit")
+                      self.blocks.append(value)
+              def handle_starttag(self, tag, attrs):
+                  if self.hidden:
+                      if tag == self.hidden[-1]:
+                          self.hidden.append(tag)
+                      return
+                  attrs = dict(attrs)
+                  style = (attrs.get("style") or "").replace(" ","").casefold()
+                  hidden = ("hidden" in attrs or attrs.get("aria-hidden") == "true" or
+                            "display:none" in style or "visibility:hidden" in style)
+                  if tag in self.SKIP or hidden:
+                      self.flush()
+                      if tag not in {"area","base","br","col","embed","hr","img","input","link","meta","param","source","track","wbr"}:
+                          self.hidden.append(tag)
+                      return
+                  if tag in self.BLOCK:
+                      self.flush()
+              def handle_endtag(self, tag):
+                  if self.hidden:
+                      if tag == self.hidden[-1]:
+                          self.hidden.pop()
+                      return
+                  if tag in self.BLOCK:
+                      self.flush()
+              def handle_data(self, data):
+                  if not self.hidden:
+                      self.parts.append(data)
+              def finish(self):
+                  self.flush()
+                  return self.blocks
+
+          def parse_html(raw):
+              parser = VisibleBlocks()
+              parser.feed(raw.decode("utf-8-sig"))
+              parser.close()
+              return parser.finish()
+
+          AI_TREND_TRANSPORT_PY
+          cat > benchmark.py <<'AI_TREND_BENCHMARK_PY'
+          import json
+          import hashlib
+          import math
+          import re
+          import time
+          from datetime import date,datetime,timezone,timedelta
+          from urllib.parse import urlencode
+          from urllib.error import HTTPError,URLError
+          from collect import SOURCES,DATASET,ARENA_CONFIGS,MAX_BYTES,fetch_chain,allowed,FetchBlocked,norm
+
+          DATASET_URL="https://huggingface.co/datasets/"+DATASET
+          LICENSE_URL="https://creativecommons.org/licenses/by/4.0/"
+          META_URL="https://huggingface.co/api/datasets/"+DATASET
+          # Third-party results are link-only unless the applicable score-data licence is validated.
+          LINK_ONLY=(
+              ("Artificial Analysis","https://artificialanalysis.ai/data-api","free_api_internal_use_only"),
+              ("Epoch AI","https://epoch.ai/benchmarks/use-this-data","source_specific_license_and_export_pending"),
+              ("SWE-bench","https://www.swebench.com/verified","result_license_and_harness_conditions_pending"),
+          )
+          def digest(s):
+              return hashlib.sha256(s.encode()).hexdigest()
+
+          def model_candidates(provider,text):
+              found=[]
+              if provider=="openai":
+                  # Vendor-selected flagship list only; don't treat document read date as release date.
+                  section=re.search(r"(?ms)^## Flagship models\s*$(.*?)(?=^## |\Z)",text)
+                  if section:
+                      for name,ident in re.findall(r"(?m)^-\s+\[([^\]\n]+)\]\(/api/docs/models/([a-z0-9.-]+)\.md\)",section.group(1)):
+                          found.append((ident,name,"vendor_flagship"))
+              elif provider=="claude":
+                  # Use the model API-ID row only, not Bedrock or Foundry aliases.
+                  for line in text.splitlines():
+                      if re.match(r"^\|\s*(?:\*\*)?Claude API ID(?:\*\*)?\s*\|",line,re.I):
+                          for ident in re.findall(r"`(claude-[a-z0-9.-]+)`",line):
+                              found.append((ident,ident,"vendor_api_id"))
+              elif provider=="gemini":
+                  for ident in re.findall(r"(?im)^\s*[-*]\s+\*Model code\*\s+`(gemini-[a-z0-9.-]+)`",text):
+                      found.append((ident,ident,"vendor_catalog"))
+              seen=set();out=[]
+              for ident,name,kind in found:
+                  if ident in seen or len(ident)>100 or len(name)>100:
+                      continue
+                  seen.add(ident)
+                  out.append({"provider":provider,"model_id":ident,"display_name":name,
+                              "catalog_kind":kind,"release_date":None,"account_access":"unverified",
+                              "status":"review_required"})
+              return out[:15],len(out)>15
+
+          def verified_license(meta):
+              if not isinstance(meta,dict) or meta.get("id")!=DATASET or meta.get("private") is not False or meta.get("gated") not in (False,None):
+                  return False
+              card=meta.get("cardData") or {}
+              if not isinstance(card,dict):
+                  return False
+              declared=card.get("license")
+              tags=meta.get("tags") or []
+              tagged={t for t in tags if isinstance(t,str) and t.startswith("license:")}
+              if declared is not None:
+                  return declared=="cc-by-4.0" and (not tagged or tagged=={"license:cc-by-4.0"})
+              return tagged=={"license:cc-by-4.0"}
+
+          def rows_url(config):
+              if config not in ARENA_CONFIGS:
+                  raise ValueError("config")
+              return "https://datasets-server.huggingface.co/rows?"+urlencode({"dataset":DATASET,"config":config,"split":"latest","offset":"0","length":"100"})
+
+          def numeric(value):
+              return type(value) in (float,int) and math.isfinite(value)
+
+          def plain_id(v,limit=120):
+              return isinstance(v,str) and 0<len(v)<=limit and not any(ord(c)<32 or ord(c)==127 for c in v)
+
+          def parse_rows(payload,config,today):
+              if config not in ARENA_CONFIGS or not isinstance(payload,dict):
+                  raise ValueError("shape")
+              rows=payload.get("rows")
+              if not isinstance(rows,list) or len(rows)>100:
+                  raise ValueError("row bounds")
+              result=[];invalid=0;seen=set()
+              for wrapper in rows:
+                  r=wrapper.get("row") if isinstance(wrapper,dict) else None
+                  if not isinstance(r,dict):
+                      invalid+=1;continue
+                  model,org,category,published=(r.get(k) for k in ("model_name","organization","category","leaderboard_publish_date"))
+                  rating,lower,upper,votes=(r.get(k) for k in ("rating","rating_lower","rating_upper","vote_count"))
+                  try:
+                      dt=date.fromisoformat(published)
+                  except (TypeError,ValueError):
+                      invalid+=1;continue
+                  if (not all(plain_id(x) for x in (model,org,category)) or dt.isoformat()!=published or dt>today
+                          or not all(numeric(x) for x in (rating,lower,upper)) or not 0<lower<=rating<=upper
+                          or type(votes) is not int or votes<=0):
+                      invalid+=1;continue
+                  key=(config,category,published,model,org)
+                  if key in seen:
+                      invalid+=1;continue
+                  seen.add(key)
+                  result.append({"benchmark":"Arena","subset":config,"category":category,"published_date":published,
+                                 "measurement_date":None,"model_name":model,"organization":org,
+                                 "metric":"arena_rating","unit":"rating_points","rating":rating,"rating_lower":lower,
+                                 "rating_upper":upper,"vote_count":votes,"source":DATASET_URL,
+                                 "data_license":"CC-BY-4.0","license_url":LICENSE_URL,"attribution":"Arena Team / Arena.ai",
+                                 "status":"review_required","conditions":"same_subset_category_publication_only"})
+              total=payload.get("num_rows_total")
+              complete=type(total) is int and total==len(rows) and invalid==0
+              return result,{"sampled":len(rows),"valid":len(result),"invalid":invalid,"reported_total":total if type(total) is int else None,"complete":complete}
+
+          def groups(records):
+              out={}
+              for r in records:
+                  # No merging dates, variants, categories, benchmark families or metric types.
+                  key=tuple(r[k] for k in ("benchmark","subset","category","published_date","metric","unit","conditions"))
+                  out.setdefault(key,[]).append(r)
+              return out
+
+          def read_json(raw,mime):
+              if mime not in ("application/json","text/json"):
+                  raise ValueError("json MIME")
+              return json.loads(raw)
+
+          def main():
+              catalog=[];statuses=[]
+              for sid,provider,url in SOURCES:
+                  state={"source":sid,"url":url,"status":"unavailable"}
+                  try:
+                      time.sleep(1)
+                      raw,mime,final,hops=fetch_chain(sid,url,MAX_BYTES,check_robots=allowed)
+                      if mime not in ("text/plain","text/markdown","text/x-markdown"):
+                          raise FetchBlocked("markdown_unavailable")
+                      text=raw.decode("utf-8-sig")
+                      rows,capped=model_candidates(provider,text)
+                      catalog.extend(rows)
+                      state.update(status="fetched",final_url=final,models=len(rows),capped=capped,
+                                   checked_at=datetime.now(timezone.utc).isoformat(),document_hash=digest(text))
+                  except FetchBlocked as exc:
+                      state["status"]=str(exc)
+                  except HTTPError as exc:
+                      state["status"]="http_"+str(exc.code)
+                  except (URLError,TimeoutError,ValueError,UnicodeError):
+                      pass
+                  statuses.append(state)
+                  print("MODEL_SOURCE "+json.dumps(state,ensure_ascii=False))
+              for r in catalog:
+                  print("MODEL_CANDIDATE "+json.dumps(r,ensure_ascii=False))
+              approved=False
+              try:
+                  raw,mime,_,_=fetch_chain("arena_metadata",META_URL,MAX_BYTES,check_robots=allowed)
+                  approved=verified_license(read_json(raw,mime))
+              except (HTTPError,URLError,TimeoutError,ValueError,UnicodeError):
+                  pass
+              print("ARENA_LICENSE_CHECK", "cc-by-4.0" if approved else "unverified_no_scores")
+              arena_rows=[];arena_status=[]
+              if approved:
+                  for config in ARENA_CONFIGS:
+                      state={"subset":config,"status":"unavailable","source":DATASET_URL}
+                      try:
+                          time.sleep(1)
+                          raw,mime,_,_=fetch_chain("arena_rows",rows_url(config),MAX_BYTES,check_robots=allowed)
+                          parsed,stats=parse_rows(read_json(raw,mime),config,datetime.now(timezone.utc).date())
+                          state.update(status="fetched",**stats)
+                          arena_rows.extend(parsed)
+                      except FetchBlocked as exc:
+                          state["status"]=str(exc)
+                      except HTTPError as exc:
+                          state["status"]="http_"+str(exc.code)
+                      except (URLError,TimeoutError,ValueError,UnicodeError):
+                          pass
+                      arena_status.append(state)
+                      print("ARENA_SOURCE "+json.dumps(state,ensure_ascii=False))
+              for key,rows in groups(arena_rows).items():
+                  if len({(r["model_name"],r["organization"]) for r in rows})<2:
+                      continue
+                  print("BENCHMARK_GROUP "+json.dumps({"subset":key[1],"category":key[2],"published_date":key[3],
+                       "metric":key[4],"rows":len(rows),"status":"review_required","measurement_date":None},ensure_ascii=False))
+                  # Only show a small, deterministic sample for review, not a new leaderboard or rank.
+                  overall=[r for r in rows if r["category"]=="overall"]
+                  if overall:
+                      for r in sorted(overall,key=lambda r:(r["organization"],r["model_name"]))[:5]:
+                          print("BENCHMARK_CANDIDATE "+json.dumps(r,ensure_ascii=False))
+              for name,url,reason in LINK_ONLY:
+                  print("LINK_ONLY "+json.dumps({"name":name,"url":url,"reason":reason}))
+              if not any(s["status"]=="fetched" for s in statuses) and not any(s["status"]=="fetched" for s in arena_status):
+                  raise SystemExit("FAIL: no model or benchmark sources fetched")
+              with open("benchmark-probe-result.json","w",encoding="utf-8") as f:
+                  json.dump({"status":"review_required","catalog":catalog,"sources":statuses,"arena_sources":arena_status,
+                             "arena_license_verified":approved,"benchmark_candidates":arena_rows,
+                             "attribution":"Arena Team / Arena.ai, CC BY 4.0","link_only":LINK_ONLY},f,ensure_ascii=False)
+              print("BENCHMARK_POC_PASS",len(catalog),len(arena_rows),len(groups(arena_rows)))
+              print("INFERENCE_API_CALLS 0")
+          if __name__=="__main__":
+              main()
+          AI_TREND_BENCHMARK_PY
+          cat > test_benchmark.py <<'AI_TREND_BENCHMARK_TEST_PY'
+          import unittest
+          from datetime import date
+          from benchmark import model_candidates,verified_license,rows_url,parse_rows,groups,DATASET
+          from collect import validate_url,FetchBlocked
+
+          TODAY=date(2026,12,23)
+          def make_row(name="model-a",org="lab-a",category="overall",published="2026-12-22",rating=1000,lower=980,upper=1020,votes=30):
+              return {"row":{"model_name":name,"organization":org,"category":category,
+                             "leaderboard_publish_date":published,"rating":rating,"rating_lower":lower,"rating_upper":upper,"vote_count":votes}}
+          def parse(rows,config="text",total=None):
+              return parse_rows({"rows":rows,"num_rows_total":len(rows) if total is None else total},config,TODAY)
+          class BenchmarkTest(unittest.TestCase):
+              def test_openai_catalog_not_other(self):
+                  text="# All models\n## Flagship models\n- [Model A](/api/docs/models/gpt-a.md): Test\n## Other\n- [Model B](/api/docs/models/gpt-b.md): Test"
+                  r,_=model_candidates("openai",text)
+                  self.assertEqual([i["model_id"] for i in r],["gpt-a"])
+                  self.assertIsNone(r[0]["release_date"])
+              def test_claude_api_id_only(self):
+                  r,_=model_candidates("claude","| Claude API ID | `claude-a` |\n| Claude API alias | `claude-b` |")
+                  self.assertEqual([i["model_id"] for i in r],["claude-a"])
+              def test_gemini_code(self):
+                  r,_=model_candidates("gemini","* *Model code* `gemini-a`\n* *Model code* `gemini-a`")
+                  self.assertEqual(len(r),1)
+              def test_approved_license(self):
+                  self.assertTrue(verified_license({"id":DATASET,"private":False,"gated":False,"cardData":{"license":"cc-by-4.0"},"tags":["license:cc-by-4.0"]}))
+              def test_license_conflict(self):
+                  self.assertFalse(verified_license({"id":DATASET,"private":False,"cardData":{"license":"cc-by-4.0"},"tags":["license:other"]}))
+              def test_missing_license(self):
+                  self.assertFalse(verified_license({"id":DATASET,"private":False}))
+              def test_private_or_gated(self):
+                  self.assertFalse(verified_license({"id":DATASET,"private":True,"tags":["license:cc-by-4.0"]}))
+                  self.assertFalse(verified_license({"id":DATASET,"private":False,"gated":"manual","tags":["license:cc-by-4.0"]}))
+              def test_fixed_query(self):
+                  self.assertEqual(validate_url("arena_rows",rows_url("text")),rows_url("text"))
+                  with self.assertRaises(FetchBlocked):
+                      validate_url("arena_rows",rows_url("text").replace("length=100","length=10000"))
+              def test_valid_row(self):
+                  rows,stats=parse([make_row()])
+                  self.assertEqual((rows[0]["unit"],rows[0]["data_license"],rows[0]["measurement_date"]),("rating_points","CC-BY-4.0",None))
+                  self.assertTrue(stats["complete"])
+              def test_incomplete_sample(self):
+                  _,stats=parse([make_row()],total=200)
+                  self.assertFalse(stats["complete"])
+              def test_unknown_total(self):
+                  _,stats=parse_rows({"rows":[make_row()]},"text",TODAY)
+                  self.assertFalse(stats["complete"])
+              def test_bad_date(self):
+                  r,s=parse([make_row(published="2027-01-01")])
+                  self.assertEqual((len(r),s["invalid"]),(0,1))
+              def test_wrong_ci(self):
+                  self.assertEqual(parse([make_row(lower=1100)])[1]["invalid"],1)
+              def test_nan(self):
+                  self.assertEqual(parse([make_row(rating=float("nan"))])[1]["invalid"],1)
+              def test_bool_rating(self):
+                  self.assertEqual(parse([make_row(rating=True)])[1]["invalid"],1)
+              def test_missing_vote(self):
+                  self.assertEqual(parse([make_row(votes=None)])[1]["invalid"],1)
+              def test_duplicate(self):
+                  r,s=parse([make_row(),make_row()])
+                  self.assertEqual((len(r),s["invalid"]),(1,1))
+              def test_no_mixed_dates(self):
+                  r,_=parse([make_row(),make_row("model-b",published="2026-12-21")])
+                  self.assertEqual(len(groups(r)),2)
+              def test_no_mixed_categories(self):
+                  r,_=parse([make_row(),make_row("model-b",category="coding")])
+                  self.assertEqual(len(groups(r)),2)
+              def test_no_mixed_subsets(self):
+                  a,_=parse([make_row()])
+                  b,_=parse([make_row("model-b")],"webdev")
+                  self.assertEqual(len(groups(a+b)),2)
+              def test_same_group(self):
+                  r,_=parse([make_row(),make_row("model-b")])
+                  g=groups(r)
+                  self.assertEqual((len(g),len(next(iter(g.values())))),(1,2))
+              def test_metric_no_mixing(self):
+                  r,_=parse([make_row(),make_row("model-b")])
+                  r[1]["metric"]="different_metric"
+                  self.assertEqual(len(groups(r)),2)
+              def test_no_ips_substitution(self):
+                  row=make_row()
+                  row["row"]["score"]=row["row"].pop("rating")
+                  self.assertEqual(parse([row])[1]["invalid"],1)
+          if __name__=="__main__":
+              unittest.main()
+          AI_TREND_BENCHMARK_TEST_PY
+          python3 -m unittest discover -p test_benchmark.py -v
+      - name: Probe model catalogs and licensed benchmark samples
+        run: |
+          set -eu
+          python3 benchmark.py
+          test -s benchmark-probe-result.json
