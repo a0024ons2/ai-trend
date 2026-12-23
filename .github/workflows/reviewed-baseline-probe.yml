@@ -1,0 +1,35 @@
+name: Reviewed baseline probe
+on:
+  workflow_dispatch:
+permissions: {}
+jobs:
+  validate-baseline:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: Fetch exact public revision without credentials
+        env:
+          SOURCE_SHA: ${{ github.sha }}
+        run: |
+          set -euo pipefail
+          base="$RUNNER_TEMP/ai-trend-baseline"
+          mkdir "$base"
+          git init -q "$base/repo"
+          cd "$base/repo"
+          git fetch --no-tags --depth=1 https://github.com/a0024ons2/ai-trend.git "$SOURCE_SHA"
+          test "$(git rev-parse FETCH_HEAD)" = "$SOURCE_SHA"
+          git checkout --detach FETCH_HEAD
+      - name: Run backend tests
+        run: |
+          set -euo pipefail
+          cd "$RUNNER_TEMP/ai-trend-baseline/repo"
+          python3 -m unittest discover -s tests -t . -v
+      - name: Validate reviewed baseline without API calls
+        run: |
+          set -euo pipefail
+          cd "$RUNNER_TEMP/ai-trend-baseline/repo"
+          python3 -m pipeline.reviewed_baseline "$RUNNER_TEMP/ai-trend-baseline/review"
+      - name: Remove ephemeral data
+        if: always()
+        run: rm -rf -- "$RUNNER_TEMP/ai-trend-baseline"
