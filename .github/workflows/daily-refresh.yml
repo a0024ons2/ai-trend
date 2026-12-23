@@ -1,5 +1,7 @@
 name: Production daily refresh
 on:
+  schedule:
+    - cron: '5 21 * * *' # 06:05 JST (UTC+9)
   workflow_dispatch:
     inputs:
       confirm_refresh:
@@ -13,7 +15,7 @@ concurrency:
   cancel-in-progress: false
 jobs:
   build:
-    if: github.repository == 'a0024ons2/ai-trend' && github.ref == 'refs/heads/main' && inputs.confirm_refresh == true
+    if: github.repository == 'a0024ons2/ai-trend' && github.ref == 'refs/heads/main' && ((github.event_name == 'schedule' && github.event.schedule == '5 21 * * *') || (github.event_name == 'workflow_dispatch' && inputs.confirm_refresh == true))
     runs-on: ubuntu-latest
     timeout-minutes: 15
     outputs:
@@ -74,7 +76,7 @@ jobs:
         if: always()
         run: rm -rf -- "$RUNNER_TEMP/ai-trend-refresh"
   deploy:
-    if: github.repository == 'a0024ons2/ai-trend' && github.ref == 'refs/heads/main' && inputs.confirm_refresh == true
+    if: github.repository == 'a0024ons2/ai-trend' && github.ref == 'refs/heads/main' && ((github.event_name == 'schedule' && github.event.schedule == '5 21 * * *') || (github.event_name == 'workflow_dispatch' && inputs.confirm_refresh == true))
     needs: build
     runs-on: ubuntu-latest
     timeout-minutes: 10
@@ -89,7 +91,7 @@ jobs:
         id: deployment
         uses: actions/deploy-pages@d6db90164ac5ed86f2b6aed7e0febac5b3c0c03e # v4
   verify:
-    if: github.repository == 'a0024ons2/ai-trend' && github.ref == 'refs/heads/main' && inputs.confirm_refresh == true
+    if: github.repository == 'a0024ons2/ai-trend' && github.ref == 'refs/heads/main' && ((github.event_name == 'schedule' && github.event.schedule == '5 21 * * *') || (github.event_name == 'workflow_dispatch' && inputs.confirm_refresh == true))
     needs: [build, deploy]
     runs-on: ubuntu-latest
     timeout-minutes: 6
