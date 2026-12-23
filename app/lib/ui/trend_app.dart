@@ -3,6 +3,7 @@ import '../data/cache_client.dart';
 import '../data/snapshot.dart';
 import 'news_page.dart';
 import 'comparison_page.dart';
+import 'model_page.dart';
 import 'presentation.dart';
 export 'presentation.dart';
 
@@ -120,7 +121,7 @@ class _TrendHomeState extends State<TrendHome> {
                     children: [
                       NewsPage(snapshot: data),
                       ComparisonPage(snapshot: data),
-                      _ModelOverview(snapshot: data),
+                      ModelPage(snapshot: data),
                     ],
                   ),
             ),
@@ -239,43 +240,4 @@ class _EmptyData extends StatelessWidget {
       ),
     ),
   );
-}
-
-class _ModelOverview extends StatelessWidget {
-  const _ModelOverview({required this.snapshot});
-  final Snapshot snapshot;
-  @override
-  Widget build(BuildContext context) {
-    final theme = Theme.of(context);
-    return ListView(
-      key: const PageStorageKey('model-list'),
-      padding: const EdgeInsets.fromLTRB(16,4,16,24),
-      children: [
-        Text('モデル一覧',style: theme.textTheme.titleLarge?.copyWith(fontWeight: FontWeight.w700)),
-        const SizedBox(height: 4),
-        Text('${snapshot.llmOss.length}モデル',style: theme.textTheme.bodySmall),
-        const SizedBox(height: 12),
-        if (snapshot.llmOss.isEmpty) const Text('確認済みモデル情報なし'),
-        for(final model in snapshot.llmOss)
-          Card(
-            margin: const EdgeInsets.only(bottom: 10),
-            child: Padding(
-              padding: const EdgeInsets.all(16),
-              child: Column(crossAxisAlignment: CrossAxisAlignment.start,children: [
-                Text(model.family,style: theme.textTheme.titleMedium?.copyWith(fontWeight: FontWeight.w700)),
-                if(model.version != null && model.version != model.family) Text(model.version!),
-                const SizedBox(height: 8),
-                Text('特徴：${factValue(model.facts['OSS-03'])}'),
-                const SizedBox(height: 6),
-                Text('ライセンス表記：${factValue(model.licenseId)}'),
-                _Pill(factState(model.licenseId.status)),
-                const SizedBox(height: 6),
-                Text('API：${factValue(model.api)}'),
-                Text('ローカル実行：${factValue(model.localExecution)}'),
-              ]),
-            ),
-          ),
-      ],
-    );
-  }
 }
