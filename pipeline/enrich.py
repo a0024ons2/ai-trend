@@ -6,6 +6,7 @@ import re
 import sys
 import time
 from datetime import datetime,timezone
+from email.utils import parsedate_to_datetime
 from pathlib import Path
 from urllib.request import Request,build_opener,HTTPRedirectHandler
 from urllib.error import HTTPError,URLError
@@ -18,6 +19,10 @@ MAX_CALLS=LIMITS['max_api_calls']
 MAX_OUTPUT=LIMITS['max_output_tokens_per_request']
 MAX_INPUT_BYTES=LIMITS['max_input_request_bytes']
 MIN_INTERVAL=float(LIMITS['minimum_request_interval_seconds'])
+# Retries consume exactly the same run budget as first attempts.
+RETRYABLE_HTTP=frozenset((502,503,504))
+RETRY_DELAYS=(10,30)
+MAX_RETRY_AFTER=60
 CATEGORIES=("gpt","claude","gemini","copilot","llm_oss")
 SERVICES=("chatgpt","claude","gemini","microsoft_copilot","github_copilot")
 class NoRedirect(HTTPRedirectHandler):
@@ -29,10 +34,14 @@ class StopAPI(Exception):
 class Budget:
     def __init__(self):
         self.calls=0;self.input_bytes=0;self.last=None;self.stopped=None
+        self.retry_attempts=0;self.transient_errors=0;self.recovered_batches=0
+        self.last_transient_error=None
+    def can_reserve(self,n):
+        return not self.stopped and self.calls<MAX_CALLS and self.input_bytes+n<=MAX_INPUT_BYTES
     def reserve(self,n,clock=time.monotonic,sleep=time.sleep):
         if self.stopped:
             raise StopAPI(self.stopped)
-        if self.calls>=MAX_CALLS or self.input_bytes+n>MAX_INPUT_BYTES:
+        if not self.can_reserve(n):
             self.stopped="budget_limit"
             raise StopAPI(self.stopped)
         if self.last is not None:
@@ -48,7 +57,21 @@ def load_pinned(root,group):
         raise ValueError("model mismatch")
     return module
 
-def request_batch(module,records,key,budget,kind):
+def retry_after(headers,now=None):
+    """Respect a server advisory only up to our bounded wait; invalid advises stop."""
+    if headers is None:return 0
+    raw=headers.get("Retry-After")
+    if raw is None:return 0
+    try:
+        if re.fullmatch(r"[0-9]{1,10}",raw.strip()):
+            return int(raw)
+        t=parsedate_to_datetime(raw)
+        if t.tzinfo is None:return None
+        return max(0,(t-(now or datetime.now(timezone.utc))).total_seconds())
+    except (ValueError,TypeError,OverflowError,AttributeError):
+        return None
+
+def request_batch(module,records,key,budget,kind,*,opener=None,clock=None,sleep=None):
     keys=("id","category","title","excerpt","source") if kind=="news" else ("id","field","excerpt","mentioned_plans","clipped")
     evidence=[{k:r[k] for k in keys} for r in records]
     body={"systemInstruction":{"parts":[{"text":module.SYSTEM+" 要約は可能な範囲で80〜100文字に収め、簡潔にする。"}]},
@@ -58,26 +81,50 @@ def request_batch(module,records,key,budget,kind):
     if not key or key.encode() in payload:
         budget.stopped="secret_missing_or_guard"
         raise StopAPI(budget.stopped)
-    budget.reserve(len(payload))
-    try:
-        req=Request(ENDPOINT,data=payload,headers={"Content-Type":"application/json","x-goog-api-key":key},method="POST")
-        with build_opener(NoRedirect()).open(req,timeout=60) as response:
-            raw=response.read(131073)
-        if len(raw)>131072 or key.encode() in raw:
-            raise ValueError("response guard")
-        candidates=json.loads(raw).get("candidates",[])
-        if len(candidates)!=1 or candidates[0].get("finishReason")!="STOP":
-            raise ValueError("completion")
-        text="".join(p.get("text","") for p in candidates[0].get("content",{}).get("parts",[]) if not p.get("thought",False))
-        validated=module.validate(json.loads(text),records)
-        if key in json.dumps(validated,ensure_ascii=False):
-            raise ValueError("secret guard")
-        return validated
-    except HTTPError as exc:
-        budget.stopped="http_"+str(exc.code)
-    except (URLError,TimeoutError,OSError,ValueError,TypeError,KeyError,AttributeError):
-        budget.stopped="network_or_response_validation"
-    raise StopAPI(budget.stopped)
+    clock=clock or time.monotonic
+    sleep=sleep or time.sleep
+    opener=opener or build_opener(NoRedirect())
+    retried=False
+    while True:
+        budget.reserve(len(payload),clock=clock,sleep=sleep)
+        if retried:budget.retry_attempts+=1
+        try:
+            req=Request(ENDPOINT,data=payload,headers={"Content-Type":"application/json","x-goog-api-key":key},method="POST")
+            with opener.open(req,timeout=60) as response:
+                raw=response.read(131073)
+            if len(raw)>131072 or key.encode() in raw:
+                raise ValueError("response guard")
+            candidates=json.loads(raw).get("candidates",[])
+            if len(candidates)!=1 or candidates[0].get("finishReason")!="STOP":
+                raise ValueError("completion")
+            text="".join(p.get("text","") for p in candidates[0].get("content",{}).get("parts",[]) if not p.get("thought",False))
+            validated=module.validate(json.loads(text),records)
+            if key in json.dumps(validated,ensure_ascii=False):
+                raise ValueError("secret guard")
+            if retried:budget.recovered_batches+=1
+            return validated
+        except HTTPError as exc:
+            reason="http_"+str(exc.code)
+            advisory=retry_after(exc.headers) if exc.code in RETRYABLE_HTTP else None
+            exc.close()
+            if exc.code not in RETRYABLE_HTTP:
+                budget.stopped=reason
+                raise StopAPI(reason) from None
+            budget.transient_errors+=1
+            budget.last_transient_error=reason
+            # No retries for quota errors, malformed results, authentication,
+            # redirects, timeouts, or ambiguous failures. Never change model/tier.
+            if budget.retry_attempts>=len(RETRY_DELAYS) or advisory is None or advisory>MAX_RETRY_AFTER:
+                budget.stopped=reason
+                raise StopAPI(reason) from None
+            if not budget.can_reserve(len(payload)):
+                budget.stopped="budget_limit"
+                raise StopAPI("budget_limit") from None
+            sleep(max(RETRY_DELAYS[budget.retry_attempts],advisory))
+            retried=True
+        except (URLError,TimeoutError,OSError,ValueError,TypeError,KeyError,AttributeError):
+            budget.stopped="network_or_response_validation"
+            raise StopAPI(budget.stopped) from None
 
 def records_from(bundle,kind):
     section=bundle["sections"][kind]
@@ -159,6 +206,8 @@ def process(bundle,root,key,requester=request_batch,clock_date=None):
     result={"status":"review_required","publishable":False,"model":MODEL,
             "attempted_api_calls":budget.calls,"request_bytes":budget.input_bytes,
             "max_output_tokens_per_request":MAX_OUTPUT,"stop_reason":budget.stopped,
+            "retry_attempts":budget.retry_attempts,"transient_errors":budget.transient_errors,
+            "recovered_batches":budget.recovered_batches,"last_transient_error":budget.last_transient_error,
             "coverage":coverage,"news_review":out["news"],"feature_review":out["features"],"selection":selection_ids,
             "news_category_coverage":{c:{"input":sum(r["category"]==c for r in news),
                                          "processed":sum(r["category"]==c for r in out["news"])} for c in CATEGORIES},
@@ -183,10 +232,14 @@ def main():
     print("ENRICH_FEATURE_SERVICES "+json.dumps(r["feature_service_coverage"],sort_keys=True))
     print("ENRICH_SELECTION_COUNTS "+json.dumps({"daily":len(r["selection"]["daily_ids"]),"weekly":len(r["selection"]["weekly_ids"]),"widget":sum(v is not None for v in r["selection"]["widget_ids"].values()),"review_pending":sum(x["decision"]=="review" for x in r["news_review"])}))
     print("ENRICH_API_USAGE "+json.dumps({"attempts":r["attempted_api_calls"],"request_bytes":r["request_bytes"],"stop_reason":r["stop_reason"],"max_output_tokens_per_request":MAX_OUTPUT}))
+    print("ENRICH_RETRY_REPORT "+json.dumps({k:r[k] for k in ("retry_attempts","transient_errors","recovered_batches","last_transient_error","stop_reason")},sort_keys=True))
     print("PUBLISHABLE false")
     print("ENRICH_POC_PASS" if all(c["unprocessed"]==0 for c in r["coverage"].values()) and not r["stop_reason"] else "ENRICH_POC_PARTIAL")
     if not r["news_review"] and not r["feature_review"] and r["stop_reason"] not in (None,"budget_limit"):
-        raise SystemExit("ENRICH_NO_VALID_AI_RESULTS")
+        if r["stop_reason"] in {"http_"+str(c) for c in RETRYABLE_HTTP}:
+            print("ENRICH_DEGRADED_NO_AI_RESULTS")
+        else:
+            raise SystemExit("ENRICH_NO_VALID_AI_RESULTS")
 
 if __name__=="__main__":
     main()
