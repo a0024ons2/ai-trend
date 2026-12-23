@@ -1,0 +1,501 @@
+name: AI Trend LLM and OSS probe
+on:
+  workflow_dispatch:
+permissions: {}
+concurrency:
+  group: llm-oss-probe
+  cancel-in-progress: false
+jobs:
+  probe:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - name: Prepare LLM and OSS metadata probe and run offline tests
+        run: |
+          set -eu
+          cat > sources.py <<'AI_TREND_SOURCES_PY'
+          # Deliberately bounded samples from publisher-owned repositories; not a latest-model ranking.
+          MODELS=(
+              ("llama_scout","Meta Llama","meta-llama/Llama-4-Scout-17B-16E-Instruct"),
+              ("llama_maverick","Meta Llama","meta-llama/Llama-4-Maverick-17B-128E-Instruct"),
+              ("deepseek_flash","DeepSeek","deepseek-ai/DeepSeek-V4.1-Flash-1214"),
+              ("qwen4","Qwen","Qwen/Qwen4-35B-A3B"),
+              ("qwen38","Qwen","Qwen/Qwen3.8-27B"),
+              ("mistral_nano","Mistral","mistralai/NemoChonk-Nano-95B-A7B-Preview"),
+              ("mistral_large","Mistral","mistralai/Mistral-Large-4-1T-A52B"),
+              ("gemma","Gemma","google/gemma-4-12B"),
+          )
+          # Only public informational pages, not inference endpoints. Marker lists are fixed.
+          DOCUMENTS=(
+              ("muse","Meta Muse","https://ai.meta.com/tools/muse/",
+               {"ai.meta.com":r"/(?:tools/)?muse/?"},
+               ("Muse","Muse Wonder","Muse Wonder Full")),
+              ("muse_download","Meta Muse","https://ai.meta.com/muse/download",
+               {"ai.meta.com":r"/muse/download/?"},
+               ("Muse","iPhone","Android","Mac")),
+              ("grok","Grok","https://status.x.ai/grok-com",
+               {"status.x.ai":r"/grok-com/?"},
+               ("Grok","Grok API")),
+              ("deepseek_api","DeepSeek","https://api-docs.deepseek.com/quick_start/pricing/",
+               {"api-docs.deepseek.com":r"/quick_start/pricing/?"},
+               ("DeepSeek-V4.1-Flash-1214","DeepSeek-V4-Pro-0813")),
+              ("qwen_api","Qwen","https://www.alibabacloud.com/help/en/model-studio/model-pricing",
+               {"www.alibabacloud.com":r"/help/en/model-studio/model-pricing/?"},
+               ("qwen4-35b-a3b","qwen3.8-27b")),
+              ("mistral_api","Mistral","https://docs.mistral.ai/models",
+               {"docs.mistral.ai":r"/models/?"},
+               ("Mistral 5 Nano","Mistral 5 Flash","Mistral Large 4")),
+          )
+          AI_TREND_SOURCES_PY
+          cat > collect.py <<'AI_TREND_COLLECT_PY'
+          import hashlib
+          import json
+          import re
+          import time
+          import unicodedata
+          from datetime import datetime, timezone
+          from decimal import Decimal, InvalidOperation
+          from html.parser import HTMLParser
+          from urllib.request import Request, build_opener, HTTPRedirectHandler
+          from urllib.error import HTTPError, URLError
+          from urllib.robotparser import RobotFileParser
+          from urllib.parse import urlsplit, urljoin, parse_qsl
+
+          AGENT = "AITrendSourceProbe/0.1"
+          MAX_BYTES = 3_000_000
+          MAX_BLOCKS = 8000
+
+          class NoRedirect(HTTPRedirectHandler):
+              def redirect_request(self, req, fp, code, msg, headers, newurl):
+                  return None
+
+          OPENER = build_opener(NoRedirect())
+
+          # Explicit host + path policies. Redirects to authentication, unrelated pages or other hosts stop.
+          from sources import MODELS, DOCUMENTS
+          POLICY={
+              **{key:{"huggingface.co":re.escape("/api/models/"+repo)+r"/?"} for key,provider,repo in MODELS},
+              **{key:hosts for key,provider,url,hosts,markers in DOCUMENTS},
+          }
+          MAX_REDIRECTS = 3
+          REDIRECTS = {301,302,303,307,308}
+          SAFE_QUERY = {"hl","lang","locale"}
+
+          class FetchBlocked(ValueError):
+              pass
+
+          def validate_url(source_id, url, robots=False):
+              p = urlsplit(url)
+              host_rules = POLICY[source_id]
+              if p.scheme != "https" or p.hostname not in host_rules or p.username or p.password or p.port not in (None,443) or p.fragment:
+                  raise FetchBlocked("redirect_blocked")
+              if any(ord(c)<32 or ord(c)==127 for c in url) or len(url)>1500 or "\\" in url:
+                  raise FetchBlocked("redirect_blocked")
+              if robots:
+                  if p.path != "/robots.txt" or p.query:
+                      raise FetchBlocked("robots_redirect_blocked")
+              else:
+                  if not re.fullmatch(host_rules[p.hostname],p.path):
+                      raise FetchBlocked("redirect_path_blocked")
+                  if p.query:
+                      raise FetchBlocked("redirect_query_blocked")
+              return url
+
+          def get(url,max_bytes):
+              req=Request(url,headers={"User-Agent":AGENT,"Accept-Language":"ja,en;q=0.8"})
+              with OPENER.open(req,timeout=20) as response:
+                  b=response.read(max_bytes+1)
+                  if response.status!=200 or len(b)>max_bytes:
+                      raise ValueError("response bounds")
+                  return b,response.headers.get_content_type()
+
+          def fetch_chain(source_id,url,max_bytes,robots=False,check_robots=None,requester=get):
+              current=url
+              seen=set()
+              for hops in range(MAX_REDIRECTS+1):
+                  validate_url(source_id,current,robots)
+                  if current in seen:
+                      raise FetchBlocked("redirect_loop")
+                  seen.add(current)
+                  if not robots and check_robots is not None and not check_robots(source_id,current):
+                      raise FetchBlocked("robots_disallowed")
+                  try:
+                      data,mime=requester(current,max_bytes)
+                      return data,mime,current,hops
+                  except HTTPError as exc:
+                      if exc.code not in REDIRECTS:
+                          raise
+                      if hops==MAX_REDIRECTS:
+                          raise FetchBlocked("redirect_limit")
+                      target=exc.headers.get("Location")
+                      if not target:
+                          raise FetchBlocked("redirect_missing_location")
+                      current=urljoin(current,target)
+              raise FetchBlocked("redirect_limit")
+
+          ROBOTS_CACHE={}
+          def allowed(source_id,url):
+              host=urlsplit(url).hostname
+              key=(source_id,host)
+              if key not in ROBOTS_CACHE:
+                  try:
+                      data,mime,_,_=fetch_chain(source_id,"https://"+host+"/robots.txt",256000,robots=True)
+                  except HTTPError as exc:
+                      if exc.code in (404,410):
+                          ROBOTS_CACHE[key]=None
+                          return True
+                      raise
+                  if mime not in ("text/plain","application/octet-stream") or data.lstrip().startswith(b"<"):
+                      raise FetchBlocked("robots_format")
+                  parser=RobotFileParser()
+                  parser.parse(data.decode("utf-8-sig").splitlines())
+                  ROBOTS_CACHE[key]=parser
+              parser=ROBOTS_CACHE[key]
+              return parser is None or parser.can_fetch(AGENT,url)
+
+          def norm(s):
+              return " ".join(unicodedata.normalize("NFKC", s).split())
+
+          class VisibleBlocks(HTMLParser):
+              # Flush at structural boundaries, but preserve inline currency/amount/billing labels.
+              BLOCK = set("h1 h2 h3 h4 h5 h6 p li td th tr div section article br main".split())
+              SKIP = set("script style noscript template svg nav footer".split())
+              def __init__(self):
+                  super().__init__(convert_charrefs=True)
+                  self.parts, self.blocks, self.hidden = [], [], []
+              def flush(self):
+                  value = norm(" ".join(self.parts))
+                  self.parts.clear()
+                  if value:
+                      if len(self.blocks) >= MAX_BLOCKS:
+                          raise ValueError("block limit")
+                      self.blocks.append(value)
+              def handle_starttag(self, tag, attrs):
+                  if self.hidden:
+                      if tag == self.hidden[-1]:
+                          self.hidden.append(tag)
+                      return
+                  attrs = dict(attrs)
+                  style = (attrs.get("style") or "").replace(" ","").casefold()
+                  hidden = ("hidden" in attrs or attrs.get("aria-hidden") == "true" or
+                            "display:none" in style or "visibility:hidden" in style)
+                  if tag in self.SKIP or hidden:
+                      self.flush()
+                      if tag not in {"area","base","br","col","embed","hr","img","input","link","meta","param","source","track","wbr"}:
+                          self.hidden.append(tag)
+                      return
+                  if tag in self.BLOCK:
+                      self.flush()
+              def handle_endtag(self, tag):
+                  if self.hidden:
+                      if tag == self.hidden[-1]:
+                          self.hidden.pop()
+                      return
+                  if tag in self.BLOCK:
+                      self.flush()
+              def handle_data(self, data):
+                  if not self.hidden:
+                      self.parts.append(data)
+              def finish(self):
+                  self.flush()
+                  return self.blocks
+
+          def parse_html(raw):
+              parser = VisibleBlocks()
+              parser.feed(raw.decode("utf-8-sig"))
+              parser.close()
+              return parser.finish()
+
+          AI_TREND_COLLECT_PY
+          cat > oss.py <<'AI_TREND_OSS_PY'
+          import hashlib
+          import json
+          import re
+          import time
+          from datetime import datetime,timezone
+          from urllib.error import HTTPError, URLError
+          from sources import MODELS,DOCUMENTS
+          from collect import MAX_BYTES,fetch_chain,allowed,FetchBlocked,parse_html,norm
+
+          def iso_timestamp(value):
+              if not isinstance(value,str) or len(value)>40:
+                  return None
+              try:
+                  dt=datetime.fromisoformat(value.replace("Z","+00:00"))
+                  if dt.tzinfo is None or dt>datetime.now(timezone.utc):
+                      return None
+                  return dt.astimezone(timezone.utc).isoformat()
+              except ValueError:
+                  return None
+
+          def safe_token(value):
+              return value if isinstance(value,str) and re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9_.+-]{0,79}",value) else None
+
+          def license_metadata(meta):
+              card=meta.get("cardData")
+              tags=meta.get("tags")
+              if card is not None and not isinstance(card,dict):
+                  return None,"invalid"
+              if tags is not None and not isinstance(tags,list):
+                  return None,"invalid"
+              declared=(card or {}).get("license")
+              tagged={t[8:] for t in (tags or []) if isinstance(t,str) and t.startswith("license:")}
+              if declared is not None and safe_token(declared) is None:
+                  return None,"invalid"
+              if any(safe_token(t) is None for t in tagged):
+                  return None,"invalid"
+              if len(tagged)>1 or (declared and tagged and tagged!={declared}):
+                  return None,"conflicting"
+              if declared:
+                  return declared,"card_metadata"
+              if tagged:
+                  return next(iter(tagged)),"tag_only"
+              return None,"not_declared"
+
+          WEIGHT_EXTENSIONS=(".safetensors",".gguf",".bin",".pth",".pt")
+          def model_candidate(meta,provider,repo):
+              if not isinstance(meta,dict) or meta.get("id")!=repo or meta.get("private") is not False:
+                  raise ValueError("unexpected_model_or_visibility")
+              gated=meta.get("gated")
+              access=("public_ungated" if gated is False else "approval_or_terms_required" if gated in ("auto","manual") else "unknown")
+              files=meta.get("siblings")
+              valid_files=isinstance(files,list) and len(files)<=10000
+              names=[x.get("rfilename") for x in files if isinstance(x,dict) and isinstance(x.get("rfilename"),str)] if valid_files else []
+              valid_files=valid_files and len(names)==len(files)
+              # A file-name signal alone does not prove download access, full weights or runnability.
+              count=sum(n.lower().endswith(WEIGHT_EXTENSIONS) for n in names) if valid_files else None
+              license_id,license_status=license_metadata(meta)
+              card=meta.get("cardData") if isinstance(meta.get("cardData"),dict) else {}
+              index=card.get("model-index")
+              task=safe_token(meta.get("pipeline_tag"))
+              library=safe_token(meta.get("library_name"))
+              return {
+                  "provider":provider,"model_id":repo,"source":"https://huggingface.co/"+repo,
+                  "metadata_source":"https://huggingface.co/api/models/"+repo,
+                  "release_date":None,"repository_created_at":iso_timestamp(meta.get("createdAt")),
+                  "repository_modified_at":iso_timestamp(meta.get("lastModified")),
+                  "latest_version_verified":False,
+                  "task_metadata":task,"library_metadata":library,
+                  "weight_filename_count":count,"weight_access_metadata":access,
+                  "distribution_signal":"weight_files_listed" if count else "unconfirmed",
+                  "license_declared":license_id,"license_metadata_status":license_status,
+                  "license_document_listed":any(n.lower().split("/")[-1] in ("license","license.md","license.txt","license-llama4") for n in names) if valid_files else None,
+                  "commercial_use":"unverified","oss_definition":"unverified",
+                  "local_execution":"unverified","free_service":"unverified","api_access":"unverified",
+                  "benchmark_metadata_present":bool(index) if isinstance(index,list) else None,
+                  "benchmark_scores":[],"status":"review_required"
+              }
+
+          CONDITIONS={
+              "free_mention":r"\bfree\b",
+              "pricing_mention":r"\b(?:pricing|price|billing|billed)\b",
+              "quota_mention":r"\b(?:quota|limit|credits)\b",
+              "region_mention":r"\b(?:regions?|regional|singapore|beijing)\b",
+              "api_mention":r"\bapi\b",
+              "preview_mention":r"\bpreview\b",
+              "license_mention":r"\blicen[cs]e\b",
+              "local_mention":r"\b(?:local|self-hosted|on-device)\b",
+          }
+          def document_candidate(blocks,provider,url,markers):
+              visible=norm(" ".join(blocks))
+              if not visible or len(visible)<30:
+                  raise ValueError("empty_or_short_document")
+              matched=[m for m in markers if re.search(r"(?<![\w.-])"+re.escape(m)+r"(?![\w.-])",visible,re.I)]
+              conditions=[key for key,pattern in CONDITIONS.items() if re.search(pattern,visible,re.I)]
+              return {"provider":provider,"source":url,"matched_names":matched,
+                      "page_condition_signals":conditions,"scope":"page_only_not_model_or_plan_specific",
+                      "free_service":"unverified","api_access":"unverified","commercial_use":"unverified",
+                      "local_execution":"unverified","latest_version_verified":False,
+                      "release_date":None,"status":"review_required"}
+
+          def log(marker,obj):
+              print(marker+" "+json.dumps(obj,ensure_ascii=True,sort_keys=True))
+
+          def probe(fetch=fetch_chain,robots=allowed,sleep=time.sleep):
+              reports=[];models=[];docs=[]
+              for key,provider,repo in MODELS:
+                  url="https://huggingface.co/api/models/"+repo
+                  entry={"source_id":key,"provider":provider,"url":url}
+                  try:
+                      raw,mime,final,_=fetch(key,url,MAX_BYTES,check_robots=robots)
+                      if mime!="application/json":
+                          raise ValueError("non_json")
+                      item=model_candidate(json.loads(raw),provider,repo)
+                      models.append(item)
+                      entry.update(status="fetched",document_hash=hashlib.sha256(raw).hexdigest())
+                      log("OSS_MODEL_CANDIDATE",item)
+                  except (HTTPError,URLError,TimeoutError,ValueError,OSError) as exc:
+                      entry.update(status="unavailable",error_type=type(exc).__name__)
+                      if isinstance(exc,HTTPError): entry["http_status"]=exc.code
+                  entry["checked_at"]=datetime.now(timezone.utc).isoformat()
+                  reports.append(entry);log("OSS_SOURCE",entry);sleep(0.6)
+              for key,provider,url,hosts,markers in DOCUMENTS:
+                  entry={"source_id":key,"provider":provider,"url":url}
+                  try:
+                      raw,mime,final,_=fetch(key,url,MAX_BYTES,check_robots=robots)
+                      if mime=="text/html":
+                          blocks=parse_html(raw)
+                      elif mime in ("text/plain","text/markdown"):
+                          blocks=raw.decode("utf-8-sig").splitlines()
+                      else:
+                          raise ValueError("unexpected_mime")
+                      item=document_candidate(blocks,provider,url,markers)
+                      docs.append(item)
+                      entry.update(status="fetched" if item["matched_names"] else "fetched_no_target_marker",
+                                   document_hash=hashlib.sha256(raw).hexdigest())
+                      log("LLM_DOCUMENT_CANDIDATE",item)
+                  except (HTTPError,URLError,TimeoutError,ValueError,OSError) as exc:
+                      entry.update(status="unavailable",error_type=type(exc).__name__)
+                      if isinstance(exc,HTTPError): entry["http_status"]=exc.code
+                  entry["checked_at"]=datetime.now(timezone.utc).isoformat()
+                  reports.append(entry);log("OSS_SOURCE",entry);sleep(0.6)
+              return {"sources":reports,"models":models,"documents":docs,"scope":"bounded_probe_not_publication",
+                      "inference_api_calls":0}
+
+          def main():
+              result=probe()
+              with open("oss-probe-result.json","w",encoding="utf-8") as f:
+                  json.dump(result,f,ensure_ascii=True,indent=2)
+              m=result["models"];d=result["documents"]
+              statuses={x["source_id"]:x["status"] for x in result["sources"]}
+              log("OSS_COVERAGE",{"model_candidates":len(m),"document_candidates":len(d),
+                  "documents_with_target":sum(bool(x["matched_names"]) for x in d),
+                  "sources_fetched":sum(v.startswith("fetched") for v in statuses.values()),
+                  "sources_total":len(statuses),"providers_with_model_metadata":sorted({x["provider"] for x in m}),
+                  "providers_with_document_markers":sorted({x["provider"] for x in d if x["matched_names"]}),
+                  "license_declarations":sum(x["license_declared"] is not None for x in m),
+                  "fully_verified_commercial_conditions":0,"fully_verified_benchmarks":0})
+              print("INFERENCE_API_CALLS 0")
+              if not m:
+                  raise SystemExit("OSS_POC_NO_MODEL_METADATA")
+              print("OSS_POC_PASS",len(m),sum(bool(x["matched_names"]) for x in d))
+
+          if __name__=="__main__":
+              main()
+          AI_TREND_OSS_PY
+          cat > test_oss.py <<'AI_TREND_TEST_OSS_PY'
+          import json
+          import unittest
+          from datetime import datetime, timezone
+          from urllib.error import HTTPError
+          from sources import MODELS,DOCUMENTS
+          from collect import validate_url,FetchBlocked,fetch_chain,parse_html
+          from oss import model_candidate,license_metadata,document_candidate,iso_timestamp,probe
+
+          REPO=MODELS[0][2]
+          KEY=MODELS[0][0]
+          URL="https://huggingface.co/api/models/"+REPO
+          def metadata(**updates):
+              base={"id":REPO,"private":False,"gated":False,"cardData":{"license":"llama4"},"tags":["license:llama4"],"pipeline_tag":"image-text-to-text",
+                    "library_name":"transformers","siblings":[{"rfilename":"model-00001.safetensors"},{"rfilename":"LICENSE"}],
+                    "createdAt":"2025-04-05T00:00:00Z","lastModified":"2025-05-22T00:00:00Z"}
+              base.update(updates);return base
+          def parse(**updates):
+              return model_candidate(metadata(**updates),"Meta Llama",REPO)
+          class ModelTest(unittest.TestCase):
+              def test_metadata(self):
+                  r=parse()
+                  self.assertEqual((r["license_declared"],r["license_metadata_status"]),("llama4","card_metadata"))
+                  self.assertEqual(r["weight_filename_count"],1)
+                  self.assertTrue(r["license_document_listed"])
+                  self.assertEqual(r["weight_access_metadata"],"public_ungated")
+              def test_no_inference(self):
+                  r=parse()
+                  for k in ("commercial_use","oss_definition","local_execution","free_service","api_access"):
+                      self.assertEqual(r[k],"unverified")
+                  self.assertIsNone(r["release_date"])
+                  self.assertFalse(r["latest_version_verified"])
+              def test_gated(self):
+                  self.assertEqual(parse(gated="auto")["weight_access_metadata"],"approval_or_terms_required")
+              def test_unknown_gate(self):
+                  self.assertEqual(parse(gated=None)["weight_access_metadata"],"unknown")
+              def test_private(self):
+                  with self.assertRaises(ValueError): parse(private=True)
+              def test_missing_private(self):
+                  with self.assertRaises(ValueError): parse(private=None)
+              def test_wrong_identity(self):
+                  with self.assertRaises(ValueError): parse(id="third-party/model")
+              def test_conflict(self):
+                  self.assertEqual(license_metadata(metadata(tags=["license:mit"])),(None,"conflicting"))
+              def test_multi(self):
+                  self.assertEqual(license_metadata(metadata(cardData={"license":["mit","apache-2.0"]})),(None,"invalid"))
+              def test_tag_only(self):
+                  self.assertEqual(license_metadata(metadata(cardData={})),("llama4","tag_only"))
+              def test_missing(self):
+                  self.assertEqual(license_metadata(metadata(cardData={},tags=[])),(None,"not_declared"))
+              def test_tag_conflict(self):
+                  self.assertEqual(license_metadata(metadata(cardData={},tags=["license:mit","license:apache-2.0"])),(None,"conflicting"))
+              def test_malformed(self):
+                  self.assertEqual(license_metadata(metadata(tags="license:mit")),(None,"invalid"))
+              def test_unknown_files(self):
+                  self.assertIsNone(parse(siblings=None)["weight_filename_count"])
+                  self.assertIsNone(parse(siblings=[{}])["weight_filename_count"])
+              def test_no_weight(self):
+                  self.assertEqual(parse(siblings=[{"rfilename":"README.md"}])["distribution_signal"],"unconfirmed")
+              def test_no_fake_benchmark(self):
+                  r=parse(cardData={"license":"llama4","model-index":[{"results":[{"metric":999}]}]})
+                  self.assertTrue(r["benchmark_metadata_present"])
+                  self.assertEqual(r["benchmark_scores"],[])
+              def test_future_date(self):
+                  self.assertIsNone(iso_timestamp("2999-01-01T00:00:00Z"))
+                  self.assertIsNone(iso_timestamp("2025-01-01"))
+              def test_timestamps_not_release(self):
+                  r=parse()
+                  self.assertIsNotNone(r["repository_modified_at"])
+                  self.assertIsNone(r["release_date"])
+          class DocumentTest(unittest.TestCase):
+              def test_markers(self):
+                  r=document_candidate(["Muse Wonder Full","Free app in some regions; API info"],"Meta Muse","url",("Muse Wonder Full","Muse"))
+                  self.assertEqual(r["matched_names"],["Muse Wonder Full","Muse"])
+                  self.assertIn("free_mention",r["page_condition_signals"])
+                  self.assertIn("region_mention",r["page_condition_signals"])
+                  self.assertEqual(r["free_service"],"unverified")
+                  self.assertEqual(r["scope"],"page_only_not_model_or_plan_specific")
+              def test_no_partial_model(self):
+                  r=document_candidate(["qwen4-35b-a3b-extra model API pricing"],"Qwen","url",("qwen4-35b-a3b",))
+                  self.assertEqual(r["matched_names"],[])
+              def test_hidden(self):
+                  blocks=parse_html(b'<main>General product information and documentation.<script>Grok API</script><div hidden>Grok</div></main>')
+                  r=document_candidate(blocks,"Grok","url",("Grok",))
+                  self.assertEqual(r["matched_names"],[])
+              def test_empty(self):
+                  with self.assertRaises(ValueError): document_candidate([],"Grok","url",("Grok",))
+          class TransportTest(unittest.TestCase):
+              def test_fixed(self):
+                  self.assertEqual(validate_url(KEY,URL),URL)
+                  for key,_,url,_,_ in DOCUMENTS:
+                      self.assertEqual(validate_url(key,url),url)
+              def test_reject(self):
+                  for url in ("https://evil.example/api/models/"+REPO,URL+"?token=foo",URL+"/weights",URL+"#foo","http://huggingface.co/api/models/"+REPO,URL.lower()):
+                      with self.subTest(url=url):
+                          with self.assertRaises(FetchBlocked): validate_url(KEY,url)
+              def test_robots(self):
+                  self.assertEqual(validate_url(KEY,"https://huggingface.co/robots.txt",True),"https://huggingface.co/robots.txt")
+                  with self.assertRaises(FetchBlocked): fetch_chain(KEY,URL,100,check_robots=lambda *_:False,requester=lambda *_: self.fail("network attempted"))
+              def test_redirect_blocked_before_request(self):
+                  def requester(url,_):
+                      if url!=URL: self.fail("unexpected request")
+                      raise HTTPError(url,302,"",{"Location":"https://evil.example/"},None)
+                  with self.assertRaises(FetchBlocked): fetch_chain(KEY,URL,100,requester=requester)
+              def test_partial_source_failures(self):
+                  def fetch(key,url,*_,**kw):
+                      if key==KEY:
+                          return json.dumps(metadata()).encode(),"application/json",url,0
+                      raise HTTPError(url,403,"",{},None)
+                  import contextlib,io
+                  with contextlib.redirect_stdout(io.StringIO()):
+                      r=probe(fetch=fetch,robots=lambda *_:True,sleep=lambda _:None)
+                  self.assertEqual(len(r["models"]),1)
+                  self.assertEqual(len(r["sources"]),len(MODELS)+len(DOCUMENTS))
+                  self.assertEqual(r["inference_api_calls"],0)
+                  self.assertEqual(sum(x["status"]=="unavailable" for x in r["sources"]),len(r["sources"])-1)
+          if __name__=="__main__":
+              unittest.main()
+          AI_TREND_TEST_OSS_PY
+          python3 -m unittest discover -p 'test_oss.py' -v
+      - name: Probe public publisher metadata and documentation
+        run: |
+          set -eu
+          python3 oss.py
+          test -s oss-probe-result.json
