@@ -1,0 +1,85 @@
+name: API resilience probe
+on:
+  workflow_dispatch:
+permissions: {}
+jobs:
+  validate-resilience:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 50
+    steps:
+      - name: Fetch exact public revision without credentials
+        env:
+          SOURCE_SHA: ${{ github.sha }}
+        run: |
+          set -euo pipefail
+          base="$RUNNER_TEMP/ai-trend-resilience"
+          mkdir "$base"
+          git init -q "$base/repo"
+          cd "$base/repo"
+          git fetch --no-tags --depth=1 https://github.com/a0024ons2/ai-trend.git "$SOURCE_SHA"
+          test "$(git rev-parse FETCH_HEAD)" = "$SOURCE_SHA"
+          git checkout --detach FETCH_HEAD
+      - name: Run backend tests including simulated HTTP failures
+        run: |
+          set -euo pipefail
+          cd "$RUNNER_TEMP/ai-trend-resilience/repo"
+          python3 -m unittest discover -s tests -t . -v
+      - name: Build reviewed baseline
+        run: |
+          set -euo pipefail
+          cd "$RUNNER_TEMP/ai-trend-resilience/repo"
+          python3 -m pipeline.reviewed_baseline "$RUNNER_TEMP/ai-trend-resilience/baseline"
+      - name: Collect public review candidates
+        run: |
+          set -euo pipefail
+          cd "$RUNNER_TEMP/ai-trend-resilience/repo"
+          python3 -m pipeline.collect "$RUNNER_TEMP/ai-trend-resilience/review"
+      - name: Enrich candidates with bounded retries
+        env:
+          GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
+        run: |
+          set -euo pipefail
+          cd "$RUNNER_TEMP/ai-trend-resilience/repo"
+          python3 -m pipeline.enrich "$RUNNER_TEMP/ai-trend-resilience/review"
+      - name: Validate partial or complete snapshot preview
+        run: |
+          set -euo pipefail
+          cd "$RUNNER_TEMP/ai-trend-resilience/repo"
+          python3 -m pipeline.snapshot_adapter "$RUNNER_TEMP/ai-trend-resilience/review"
+      - name: Verify reviewed baseline preservation
+        run: |
+          set -euo pipefail
+          cd "$RUNNER_TEMP/ai-trend-resilience/repo"
+          python3 - <<'PY'
+          import os,json
+          from pathlib import Path
+          from pipeline import diff_update as du,snapshot as sn
+          from pipeline.configuration import LIMITS
+          base=Path(os.environ["RUNNER_TEMP"])/"ai-trend-resilience"
+          prior=du.read_json(base/"baseline/reviewed-baseline.json",1000000)["snapshot"]
+          preview=du.read_json(base/"review/snapshot-preview.json",500000)
+          enrichment=du.read_json(base/"review/enriched-review-bundle.json",20000000)["enrichment"]
+          assert enrichment["publishable"] is False
+          assert 0<=enrichment["attempted_api_calls"]<=LIMITS["max_api_calls"]
+          assert 0<=enrichment["request_bytes"]<=LIMITS["max_input_request_bytes"]
+          assert 0<=enrichment["retry_attempts"]<=2
+          result,report=du.update(prior,preview)
+          old={x["service_id"]:x for x in prior["comparison"]}
+          def values(x):
+              return {k:f["value"] for k,f in x["facts"].items() if f["value"] is not None}
+          for x in result["comparison"]:
+              p=old[x["service_id"]]
+              assert values(x)==values(p)
+              assert {v["plan_id"]:v["amount"]["value"] for v in x["plans"]}=={v["plan_id"]:v["amount"]["value"] for v in p["plans"]}
+          assert {m["model_id"] for m in result["llm_oss"]}=={m["model_id"] for m in prior["llm_oss"]}
+          assert report["publishable"] is False
+          sn.validate(result)
+          sn.write_atomic(base/"review/updated-preview.json",result)
+          print("RESILIENCE_REPORT "+json.dumps({"attempts":enrichment["attempted_api_calls"],"retry_attempts":enrichment["retry_attempts"],"transient_errors":enrichment["transient_errors"],"recovered_batches":enrichment["recovered_batches"],"stop_reason":enrichment["stop_reason"],"request_bytes":enrichment["request_bytes"],"news":len(result["articles"]),"daily":len(result["daily_ids"]),"weekly":len(result["weekly_ids"]),"comparison_values_preserved":sum(len(values(x)) for x in result["comparison"]),"models_preserved":len(result["llm_oss"]),"publishable":False},sort_keys=True))
+          print("RESILIENCE_PASS")
+          print("PUBLISHABLE false")
+          PY
+      - name: Remove ephemeral data
+        if: always()
+        run: rm -rf -- "$RUNNER_TEMP/ai-trend-resilience"
