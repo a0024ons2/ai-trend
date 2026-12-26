@@ -50,6 +50,8 @@ android {
     buildTypes {
         release {
             signingConfig = signingConfigs.getByName("release")
+            // WorkManager / Room instantiate generated classes through reflection.
+            proguardFiles("proguard-rules.pro")
         }
     }
 }
