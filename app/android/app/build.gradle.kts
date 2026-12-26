@@ -4,6 +4,12 @@ plugins {
     id("dev.flutter.flutter-gradle-plugin")
 }
 
+// Release signing is local only. Do not commit credentials or a keystore.
+val releasePassword = providers.environmentVariable("AI_TREND_RELEASE_PASSWORD").orNull
+val releaseStorePath = providers.environmentVariable("AI_TREND_RELEASE_KEYSTORE").orNull
+val releaseStore = releaseStorePath?.let { file(it) }
+val signingReady = !releasePassword.isNullOrEmpty() && releaseStore?.isFile == true
+
 android {
     namespace = "com.a0024ons2.ai_trend"
     compileSdk = flutter.compileSdkVersion
@@ -29,12 +35,39 @@ android {
         versionName = flutter.versionName
     }
 
+    signingConfigs {
+        create("release") {
+            // Deliberately incomplete when local credentials are absent.
+            // Debug builds remain available; release packaging must not use a debug key.
+            storeFile = releaseStore
+            storeType = "PKCS12"
+            storePassword = releasePassword
+            keyAlias = "ai-trend"
+            keyPassword = releasePassword
+        }
+    }
+
     buildTypes {
         release {
-            // TODO: Add your own signing config for the release build.
-            // Signing with the debug keys for now, so `flutter run --release` works.
-            signingConfig = signingConfigs.getByName("debug")
+            signingConfig = signingConfigs.getByName("release")
         }
+    }
+}
+
+// Prevent release APK/AAB production without explicit local signing credentials.
+val requireReleaseSigning = tasks.register("requireAiTrendReleaseSigning") {
+    doLast {
+        check(signingReady) {
+            "Release signing credentials missing. Run tools/build-release.ps1."
+        }
+    }
+}
+tasks.configureEach {
+    if (name in setOf(
+            "validateSigningRelease", "packageRelease", "packageReleaseBundle",
+            "signReleaseBundle", "assembleRelease", "bundleRelease"
+        )) {
+        dependsOn(requireReleaseSigning)
     }
 }
 

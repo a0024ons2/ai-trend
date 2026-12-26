@@ -14,3 +14,8 @@ review-bundle.json
 enriched-review-bundle.json
 snapshot.json
 snapshot-probe-output/
+# Local Android release signing material
+*.p12
+*.pfx
+key.properties
+.ai-trend-signing/
