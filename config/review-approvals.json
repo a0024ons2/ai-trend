@@ -1,4 +1,635 @@
 {
   "schema_version": 1,
-  "approvals": []
+  "approvals": [
+    {
+      "target": "comparison/chatgpt/fact/CMP-09",
+      "fingerprint": "ba9ce83ac654317717001ca206c2de49856807a7f1f7ed657edf97e0c9af9510",
+      "snapshot_generated_at": "2026-12-26T01:03:47Z",
+      "sources": {
+        "api:openai_pricing": {
+          "url": "https://developers.openai.com/api/docs/pricing.md",
+          "document_hash": "f4e391a93d021ba308994819456e0b79e9b15779089f92b74a00c62cfc145d07",
+          "checked_at": "2026-12-26T01:02:31Z"
+        }
+      },
+      "reviewed_at": "2026-12-26T04:10:31Z",
+      "approved": true
+    },
+    {
+      "target": "comparison/claude/fact/CMP-01",
+      "fingerprint": "475ff01264c3be1eb555644a9b2ece5f828aeacac210cba9ee1a6eaf6cb3ccc2",
+      "snapshot_generated_at": "2026-12-26T01:03:47Z",
+      "sources": {
+        "api:claude_pricing": {
+          "url": "https://platform.claude.com/docs/en/about-claude/pricing.md",
+          "document_hash": "93683065d509363f085ae0b58e669ee1248b4eb4d505cba61f684558c2771afa",
+          "checked_at": "2026-12-26T01:02:34Z"
+        }
+      },
+      "reviewed_at": "2026-12-26T04:10:31Z",
+      "approved": true
+    },
+    {
+      "target": "comparison/claude/fact/CMP-02",
+      "fingerprint": "2244b3b6859c5d24ad08b68a70c35867099bf7b482e379ac684e0594d9f14223",
+      "snapshot_generated_at": "2026-12-26T01:03:47Z",
+      "sources": {
+        "prices:claude": {
+          "url": "https://claude.com/pricing",
+          "document_hash": "9c032ff1b5369db2fb8bcbc0c93ddca473625970175399f7a02cb25fde2ac9e2",
+          "checked_at": "2026-12-26T01:01:58Z"
+        }
+      },
+      "reviewed_at": "2026-12-26T04:10:31Z",
+      "approved": true
+    },
+    {
+      "target": "comparison/claude/fact/CMP-03",
+      "fingerprint": "77c2aca7ec99eaec2f941524bb9a660881f4052c33c06907ab5d614cf8b438f3",
+      "snapshot_generated_at": "2026-12-26T01:03:47Z",
+      "sources": {
+        "prices:claude": {
+          "url": "https://claude.com/pricing",
+          "document_hash": "9c032ff1b5369db2fb8bcbc0c93ddca473625970175399f7a02cb25fde2ac9e2",
+          "checked_at": "2026-12-26T01:01:58Z"
+        }
+      },
+      "reviewed_at": "2026-12-26T04:10:31Z",
+      "approved": true
+    },
+    {
+      "target": "comparison/claude/fact/CMP-04",
+      "fingerprint": "c293839f5aa6451526015c513a7d3aed733159d477d29c761c33f690d8c45e62",
+      "snapshot_generated_at": "2026-12-26T01:03:47Z",
+      "sources": {
+        "prices:claude": {
+          "url": "https://claude.com/pricing",
+          "document_hash": "9c032ff1b5369db2fb8bcbc0c93ddca473625970175399f7a02cb25fde2ac9e2",
+          "checked_at": "2026-12-26T01:01:58Z"
+        }
+      },
+      "reviewed_at": "2026-12-26T04:10:31Z",
+      "approved": true
+    },
+    {
+      "target": "comparison/claude/fact/CMP-05",
+      "fingerprint": "e5bd5142e2ba5da6475ea798d7246e280d165f3d011a784c7942eff5348fc5e3",
+      "snapshot_generated_at": "2026-12-26T01:03:47Z",
+      "sources": {
+        "prices:claude": {
+          "url": "https://claude.com/pricing",
+          "document_hash": "9c032ff1b5369db2fb8bcbc0c93ddca473625970175399f7a02cb25fde2ac9e2",
+          "checked_at": "2026-12-26T01:01:58Z"
+        }
+      },
+      "reviewed_at": "2026-12-26T04:10:31Z",
+      "approved": true
+    },
+    {
+      "target": "comparison/claude/fact/CMP-06",
+      "fingerprint": "24516d0ad716c9ddae5dec3c755a9e233064c6324104d1d0631fef005038c7ee",
+      "snapshot_generated_at": "2026-12-26T01:03:47Z",
+      "sources": {
+        "prices:claude": {
+          "url": "https://claude.com/pricing",
+          "document_hash": "9c032ff1b5369db2fb8bcbc0c93ddca473625970175399f7a02cb25fde2ac9e2",
+          "checked_at": "2026-12-26T01:01:58Z"
+        }
+      },
+      "reviewed_at": "2026-12-26T04:10:31Z",
+      "approved": true
+    },
+    {
+      "target": "comparison/claude/fact/CMP-07",
+      "fingerprint": "6c28d37a36a4a9e7d62c73ac884fffa521f9a3427e78432abb2c88c8c2f83c2a",
+      "snapshot_generated_at": "2026-12-26T01:03:47Z",
+      "sources": {
+        "prices:claude": {
+          "url": "https://claude.com/pricing",
+          "document_hash": "9c032ff1b5369db2fb8bcbc0c93ddca473625970175399f7a02cb25fde2ac9e2",
+          "checked_at": "2026-12-26T01:01:58Z"
+        }
+      },
+      "reviewed_at": "2026-12-26T04:10:31Z",
+      "approved": true
+    },
+    {
+      "target": "comparison/claude/fact/CMP-08",
+      "fingerprint": "62d5e17b1b2a21c3a531842206a4c68efd009f2ab8ed720ca7cbefe8efbb8843",
+      "snapshot_generated_at": "2026-12-26T01:03:47Z",
+      "sources": {
+        "prices:claude": {
+          "url": "https://claude.com/pricing",
+          "document_hash": "9c032ff1b5369db2fb8bcbc0c93ddca473625970175399f7a02cb25fde2ac9e2",
+          "checked_at": "2026-12-26T01:01:58Z"
+        }
+      },
+      "reviewed_at": "2026-12-26T04:10:31Z",
+      "approved": true
+    },
+    {
+      "target": "comparison/claude/fact/CMP-09",
+      "fingerprint": "c04e8bd48289ffa55a4787c7224021944b7260655602489574712fe8c98f1a28",
+      "snapshot_generated_at": "2026-12-26T01:03:47Z",
+      "sources": {
+        "api:claude_pricing": {
+          "url": "https://platform.claude.com/docs/en/about-claude/pricing.md",
+          "document_hash": "93683065d509363f085ae0b58e669ee1248b4eb4d505cba61f684558c2771afa",
+          "checked_at": "2026-12-26T01:02:34Z"
+        }
+      },
+      "reviewed_at": "2026-12-26T04:10:31Z",
+      "approved": true
+    },
+    {
+      "target": "comparison/claude/price/free",
+      "fingerprint": "e6701129a2d5fac6259cc9b503f61d85fd8b358e7ea507b58ccbb84c0713c905",
+      "snapshot_generated_at": "2026-12-26T01:03:47Z",
+      "sources": {
+        "prices:claude": {
+          "url": "https://claude.com/pricing",
+          "document_hash": "9c032ff1b5369db2fb8bcbc0c93ddca473625970175399f7a02cb25fde2ac9e2",
+          "checked_at": "2026-12-26T01:01:58Z"
+        }
+      },
+      "reviewed_at": "2026-12-26T04:10:31Z",
+      "approved": true
+    },
+    {
+      "target": "comparison/gemini/fact/CMP-01",
+      "fingerprint": "394202f1649a0034988251c8e6cec4d6bc52f5b1069200e027d8eb51b7623c67",
+      "snapshot_generated_at": "2026-12-26T01:03:47Z",
+      "sources": {
+        "prices:gemini": {
+          "url": "https://gemini.google/jp/subscriptions/?hl=ja",
+          "document_hash": "e51a7cdcc2a9ebacdc31eccbeddb01a47910c8854d53c720b81a1e2e32938358",
+          "checked_at": "2026-12-26T01:02:00Z"
+        }
+      },
+      "reviewed_at": "2026-12-26T04:10:31Z",
+      "approved": true
+    },
+    {
+      "target": "comparison/gemini/fact/CMP-02",
+      "fingerprint": "33c91670940f7dc6e5273a334f2778e165fbd2130a526267c81227fbdfb52cd8",
+      "snapshot_generated_at": "2026-12-26T01:03:47Z",
+      "sources": {
+        "prices:gemini": {
+          "url": "https://gemini.google/jp/subscriptions/?hl=ja",
+          "document_hash": "e51a7cdcc2a9ebacdc31eccbeddb01a47910c8854d53c720b81a1e2e32938358",
+          "checked_at": "2026-12-26T01:02:00Z"
+        }
+      },
+      "reviewed_at": "2026-12-26T04:10:31Z",
+      "approved": true
+    },
+    {
+      "target": "comparison/gemini/fact/CMP-03",
+      "fingerprint": "f7b6f9e4444e019e14a7c1f3670dff61ec0e1614e2fcfcd9d361755985495101",
+      "snapshot_generated_at": "2026-12-26T01:03:47Z",
+      "sources": {
+        "prices:gemini": {
+          "url": "https://gemini.google/jp/subscriptions/?hl=ja",
+          "document_hash": "e51a7cdcc2a9ebacdc31eccbeddb01a47910c8854d53c720b81a1e2e32938358",
+          "checked_at": "2026-12-26T01:02:00Z"
+        }
+      },
+      "reviewed_at": "2026-12-26T04:10:31Z",
+      "approved": true
+    },
+    {
+      "target": "comparison/gemini/fact/CMP-04",
+      "fingerprint": "fb4cd666322736b189f8c00fcec80f9fa54c40b87f7226a42cabcc621dddd910",
+      "snapshot_generated_at": "2026-12-26T01:03:47Z",
+      "sources": {
+        "prices:gemini": {
+          "url": "https://gemini.google/jp/subscriptions/?hl=ja",
+          "document_hash": "e51a7cdcc2a9ebacdc31eccbeddb01a47910c8854d53c720b81a1e2e32938358",
+          "checked_at": "2026-12-26T01:02:00Z"
+        }
+      },
+      "reviewed_at": "2026-12-26T04:10:31Z",
+      "approved": true
+    },
+    {
+      "target": "comparison/gemini/fact/CMP-05",
+      "fingerprint": "53ee0b82f1c9749680402f6fb1ed5d5764a9cfea9d64d764526e8c69008cb2c6",
+      "snapshot_generated_at": "2026-12-26T01:03:47Z",
+      "sources": {
+        "prices:gemini": {
+          "url": "https://gemini.google/jp/subscriptions/?hl=ja",
+          "document_hash": "e51a7cdcc2a9ebacdc31eccbeddb01a47910c8854d53c720b81a1e2e32938358",
+          "checked_at": "2026-12-26T01:02:00Z"
+        }
+      },
+      "reviewed_at": "2026-12-26T04:10:31Z",
+      "approved": true
+    },
+    {
+      "target": "comparison/gemini/fact/CMP-06",
+      "fingerprint": "bb742f20f0acf33aa16fabd31b1428c9ebb63fcdcfe8dbf11e756e0b75453f50",
+      "snapshot_generated_at": "2026-12-26T01:03:47Z",
+      "sources": {
+        "prices:gemini": {
+          "url": "https://gemini.google/jp/subscriptions/?hl=ja",
+          "document_hash": "e51a7cdcc2a9ebacdc31eccbeddb01a47910c8854d53c720b81a1e2e32938358",
+          "checked_at": "2026-12-26T01:02:00Z"
+        }
+      },
+      "reviewed_at": "2026-12-26T04:10:31Z",
+      "approved": true
+    },
+    {
+      "target": "comparison/gemini/fact/CMP-07",
+      "fingerprint": "3cdedd1401d99a7ab0ab73ffbbfe781b89f4f12cda3e867c7876414794d44b8b",
+      "snapshot_generated_at": "2026-12-26T01:03:47Z",
+      "sources": {
+        "prices:gemini": {
+          "url": "https://gemini.google/jp/subscriptions/?hl=ja",
+          "document_hash": "e51a7cdcc2a9ebacdc31eccbeddb01a47910c8854d53c720b81a1e2e32938358",
+          "checked_at": "2026-12-26T01:02:00Z"
+        }
+      },
+      "reviewed_at": "2026-12-26T04:10:31Z",
+      "approved": true
+    },
+    {
+      "target": "comparison/gemini/fact/CMP-08",
+      "fingerprint": "77448d7150c3d98bfca704f7dd2783eda4cae617d5d2e5eab6ff1abc82f64a4a",
+      "snapshot_generated_at": "2026-12-26T01:03:47Z",
+      "sources": {
+        "prices:gemini": {
+          "url": "https://gemini.google/jp/subscriptions/?hl=ja",
+          "document_hash": "e51a7cdcc2a9ebacdc31eccbeddb01a47910c8854d53c720b81a1e2e32938358",
+          "checked_at": "2026-12-26T01:02:00Z"
+        }
+      },
+      "reviewed_at": "2026-12-26T04:10:31Z",
+      "approved": true
+    },
+    {
+      "target": "comparison/gemini/fact/CMP-09",
+      "fingerprint": "70c623d103e7894686f50222fa2354fbd460d42a7deffb170be664d64add9462",
+      "snapshot_generated_at": "2026-12-26T01:03:47Z",
+      "sources": {
+        "api:gemini_pricing": {
+          "url": "https://aistudio.google.com/docs/pricing.md",
+          "document_hash": "970a9991f747128228429e931c4ce22242406576d997ac4253f92040430b7b64",
+          "checked_at": "2026-12-26T01:02:36Z"
+        }
+      },
+      "reviewed_at": "2026-12-26T04:10:31Z",
+      "approved": true
+    },
+    {
+      "target": "comparison/gemini/price/ai_plus",
+      "fingerprint": "cb2b2ec9c6d57568700ef384788ecfc5c12ec7508587ac565f16ea7df5ab4091",
+      "snapshot_generated_at": "2026-12-26T01:03:47Z",
+      "sources": {
+        "prices:gemini": {
+          "url": "https://gemini.google/jp/subscriptions/?hl=ja",
+          "document_hash": "e51a7cdcc2a9ebacdc31eccbeddb01a47910c8854d53c720b81a1e2e32938358",
+          "checked_at": "2026-12-26T01:02:00Z"
+        }
+      },
+      "reviewed_at": "2026-12-26T04:10:31Z",
+      "approved": true
+    },
+    {
+      "target": "comparison/gemini/price/ai_pro",
+      "fingerprint": "fefbee2384987169fc1300a92f01d01dc15abc898d56be2262d10326061881c3",
+      "snapshot_generated_at": "2026-12-26T01:03:47Z",
+      "sources": {
+        "prices:gemini": {
+          "url": "https://gemini.google/jp/subscriptions/?hl=ja",
+          "document_hash": "e51a7cdcc2a9ebacdc31eccbeddb01a47910c8854d53c720b81a1e2e32938358",
+          "checked_at": "2026-12-26T01:02:00Z"
+        }
+      },
+      "reviewed_at": "2026-12-26T04:10:31Z",
+      "approved": true
+    },
+    {
+      "target": "comparison/gemini/price/ai_ultra_20x",
+      "fingerprint": "0f5f8f44f2e8a83595e1f2c13057c9bcfa67f3a076886ed2635e6cc476fcf7d9",
+      "snapshot_generated_at": "2026-12-26T01:03:47Z",
+      "sources": {
+        "prices:gemini": {
+          "url": "https://gemini.google/jp/subscriptions/?hl=ja",
+          "document_hash": "e51a7cdcc2a9ebacdc31eccbeddb01a47910c8854d53c720b81a1e2e32938358",
+          "checked_at": "2026-12-26T01:02:00Z"
+        }
+      },
+      "reviewed_at": "2026-12-26T04:10:31Z",
+      "approved": true
+    },
+    {
+      "target": "comparison/gemini/price/ai_ultra_5x",
+      "fingerprint": "f1f871d7aebd7002ab651533983bbc5e912b41cc7d46edd7dc893e5592ff783a",
+      "snapshot_generated_at": "2026-12-26T01:03:47Z",
+      "sources": {
+        "prices:gemini": {
+          "url": "https://gemini.google/jp/subscriptions/?hl=ja",
+          "document_hash": "e51a7cdcc2a9ebacdc31eccbeddb01a47910c8854d53c720b81a1e2e32938358",
+          "checked_at": "2026-12-26T01:02:00Z"
+        }
+      },
+      "reviewed_at": "2026-12-26T04:10:31Z",
+      "approved": true
+    },
+    {
+      "target": "comparison/gemini/price/free",
+      "fingerprint": "5d200dfd0ee80ac7d415607d6f2fdd8bde6a810422d1dbde5931fb788dd0a298",
+      "snapshot_generated_at": "2026-12-26T01:03:47Z",
+      "sources": {
+        "prices:gemini": {
+          "url": "https://gemini.google/jp/subscriptions/?hl=ja",
+          "document_hash": "e51a7cdcc2a9ebacdc31eccbeddb01a47910c8854d53c720b81a1e2e32938358",
+          "checked_at": "2026-12-26T01:02:00Z"
+        }
+      },
+      "reviewed_at": "2026-12-26T04:10:31Z",
+      "approved": true
+    },
+    {
+      "target": "comparison/github_copilot/fact/CMP-01",
+      "fingerprint": "ad64b0a930248174260f1d8834a06488f21bf23fd16e3889047ea174f9896907",
+      "snapshot_generated_at": "2026-12-26T01:03:47Z",
+      "sources": {
+        "prices:github_copilot": {
+          "url": "https://docs.github.com/en/copilot/get-started/plans",
+          "document_hash": "4c0aa1802b913aa9140a280c5f49a28b1e3f0855c610b92ed3b013f2b7c088b8",
+          "checked_at": "2026-12-26T01:02:11Z"
+        }
+      },
+      "reviewed_at": "2026-12-26T04:10:31Z",
+      "approved": true
+    },
+    {
+      "target": "comparison/github_copilot/fact/CMP-02",
+      "fingerprint": "a445adb9451d35e314981ec86ddb05526f3d25c63dde82c5a005fe59bba05d73",
+      "snapshot_generated_at": "2026-12-26T01:03:47Z",
+      "sources": {
+        "prices:github_copilot": {
+          "url": "https://docs.github.com/en/copilot/get-started/plans",
+          "document_hash": "4c0aa1802b913aa9140a280c5f49a28b1e3f0855c610b92ed3b013f2b7c088b8",
+          "checked_at": "2026-12-26T01:02:11Z"
+        }
+      },
+      "reviewed_at": "2026-12-26T04:10:31Z",
+      "approved": true
+    },
+    {
+      "target": "comparison/github_copilot/fact/CMP-03",
+      "fingerprint": "8ff75f4b61e3aabcfbe3f55bc79cc9c670d5c38b962217c7442159de7e62530f",
+      "snapshot_generated_at": "2026-12-26T01:03:47Z",
+      "sources": {
+        "prices:github_copilot": {
+          "url": "https://docs.github.com/en/copilot/get-started/plans",
+          "document_hash": "4c0aa1802b913aa9140a280c5f49a28b1e3f0855c610b92ed3b013f2b7c088b8",
+          "checked_at": "2026-12-26T01:02:11Z"
+        }
+      },
+      "reviewed_at": "2026-12-26T04:10:31Z",
+      "approved": true
+    },
+    {
+      "target": "comparison/github_copilot/fact/CMP-04",
+      "fingerprint": "8c7afd40dca54d7c3018acbf6966e1da1e8d26b9231a6622d46db602c0b2b3a6",
+      "snapshot_generated_at": "2026-12-26T01:03:47Z",
+      "sources": {
+        "prices:github_copilot": {
+          "url": "https://docs.github.com/en/copilot/get-started/plans",
+          "document_hash": "4c0aa1802b913aa9140a280c5f49a28b1e3f0855c610b92ed3b013f2b7c088b8",
+          "checked_at": "2026-12-26T01:02:11Z"
+        }
+      },
+      "reviewed_at": "2026-12-26T04:10:31Z",
+      "approved": true
+    },
+    {
+      "target": "comparison/github_copilot/fact/CMP-06",
+      "fingerprint": "62abb70ce070601d61175dac3644c8c84e1e2da430b416276bee562f45b76214",
+      "snapshot_generated_at": "2026-12-26T01:03:47Z",
+      "sources": {
+        "prices:github_copilot": {
+          "url": "https://docs.github.com/en/copilot/get-started/plans",
+          "document_hash": "4c0aa1802b913aa9140a280c5f49a28b1e3f0855c610b92ed3b013f2b7c088b8",
+          "checked_at": "2026-12-26T01:02:11Z"
+        }
+      },
+      "reviewed_at": "2026-12-26T04:10:31Z",
+      "approved": true
+    },
+    {
+      "target": "comparison/github_copilot/fact/CMP-08",
+      "fingerprint": "da52404c23bbaf733306ac69f94b19d0e671fe8b2b24a707ade49bb761af9b6e",
+      "snapshot_generated_at": "2026-12-26T01:03:47Z",
+      "sources": {
+        "prices:github_copilot": {
+          "url": "https://docs.github.com/en/copilot/get-started/plans",
+          "document_hash": "4c0aa1802b913aa9140a280c5f49a28b1e3f0855c610b92ed3b013f2b7c088b8",
+          "checked_at": "2026-12-26T01:02:11Z"
+        }
+      },
+      "reviewed_at": "2026-12-26T04:10:31Z",
+      "approved": true
+    },
+    {
+      "target": "comparison/github_copilot/fact/CMP-09",
+      "fingerprint": "16905443c822395d19af8b1e64f497a5a2a1eebb1f6fa7303940d66c99df4f9a",
+      "snapshot_generated_at": "2026-12-26T01:03:47Z",
+      "sources": {
+        "api:github_models": {
+          "url": "https://docs.github.com/en/github-models",
+          "document_hash": "b68d6547b3d53fcaa6b3a5f7617912c478976b2c5a61219b42f27ac7bdec8e7e",
+          "checked_at": "2026-12-26T01:02:42Z"
+        }
+      },
+      "reviewed_at": "2026-12-26T04:10:31Z",
+      "approved": true
+    },
+    {
+      "target": "comparison/github_copilot/price/free",
+      "fingerprint": "a75c348895e7fea9521d85f0ea18737688e0a073fe57a0dc98554e28353935c2",
+      "snapshot_generated_at": "2026-12-26T01:03:47Z",
+      "sources": {
+        "prices:github_copilot": {
+          "url": "https://docs.github.com/en/copilot/get-started/plans",
+          "document_hash": "4c0aa1802b913aa9140a280c5f49a28b1e3f0855c610b92ed3b013f2b7c088b8",
+          "checked_at": "2026-12-26T01:02:11Z"
+        }
+      },
+      "reviewed_at": "2026-12-26T04:10:31Z",
+      "approved": true
+    },
+    {
+      "target": "comparison/github_copilot/price/max",
+      "fingerprint": "26f4791ba849ca6e5765ac07d07f2b202a197af9d105f8418ed14e2614130af3",
+      "snapshot_generated_at": "2026-12-26T01:03:47Z",
+      "sources": {
+        "prices:github_copilot": {
+          "url": "https://docs.github.com/en/copilot/get-started/plans",
+          "document_hash": "4c0aa1802b913aa9140a280c5f49a28b1e3f0855c610b92ed3b013f2b7c088b8",
+          "checked_at": "2026-12-26T01:02:11Z"
+        }
+      },
+      "reviewed_at": "2026-12-26T04:10:31Z",
+      "approved": true
+    },
+    {
+      "target": "comparison/github_copilot/price/pro",
+      "fingerprint": "949f17a5df79e8cf2612577943fb5050f403e48f886d729aa084a4f636229837",
+      "snapshot_generated_at": "2026-12-26T01:03:47Z",
+      "sources": {
+        "prices:github_copilot": {
+          "url": "https://docs.github.com/en/copilot/get-started/plans",
+          "document_hash": "4c0aa1802b913aa9140a280c5f49a28b1e3f0855c610b92ed3b013f2b7c088b8",
+          "checked_at": "2026-12-26T01:02:11Z"
+        }
+      },
+      "reviewed_at": "2026-12-26T04:10:31Z",
+      "approved": true
+    },
+    {
+      "target": "comparison/github_copilot/price/pro_plus",
+      "fingerprint": "d5b7ac050fc93e122813b8e271f66ad94bb1d38611c3ed8c11a820759da21885",
+      "snapshot_generated_at": "2026-12-26T01:03:47Z",
+      "sources": {
+        "prices:github_copilot": {
+          "url": "https://docs.github.com/en/copilot/get-started/plans",
+          "document_hash": "4c0aa1802b913aa9140a280c5f49a28b1e3f0855c610b92ed3b013f2b7c088b8",
+          "checked_at": "2026-12-26T01:02:11Z"
+        }
+      },
+      "reviewed_at": "2026-12-26T04:10:31Z",
+      "approved": true
+    },
+    {
+      "target": "comparison/microsoft_copilot/fact/CMP-01",
+      "fingerprint": "e40c87b07e1fc494c894c63dda1e3e63d1fb6e4f48743102bf4ec57e3ba2af7e",
+      "snapshot_generated_at": "2026-12-26T01:03:47Z",
+      "sources": {
+        "prices:microsoft_copilot": {
+          "url": "https://www.microsoft.com/ja-jp/copilot/pricing/individuals",
+          "document_hash": "048d5d9e215fc2769e476be77d241217ae0195be4450cea5be47c6f09528670b",
+          "checked_at": "2026-12-26T01:02:10Z"
+        }
+      },
+      "reviewed_at": "2026-12-26T04:10:31Z",
+      "approved": true
+    },
+    {
+      "target": "comparison/microsoft_copilot/fact/CMP-02",
+      "fingerprint": "452b39f00928ec69e3eadc603376f3e72b9f59e732e850f4545ca0c671224c32",
+      "snapshot_generated_at": "2026-12-26T01:03:47Z",
+      "sources": {
+        "prices:microsoft_copilot": {
+          "url": "https://www.microsoft.com/ja-jp/copilot/pricing/individuals",
+          "document_hash": "048d5d9e215fc2769e476be77d241217ae0195be4450cea5be47c6f09528670b",
+          "checked_at": "2026-12-26T01:02:10Z"
+        }
+      },
+      "reviewed_at": "2026-12-26T04:10:31Z",
+      "approved": true
+    },
+    {
+      "target": "comparison/microsoft_copilot/fact/CMP-04",
+      "fingerprint": "c1327a3352ca2514245760d3ab70ffc54177f8e2c567308f2d8260231d6465f7",
+      "snapshot_generated_at": "2026-12-26T01:03:47Z",
+      "sources": {
+        "prices:microsoft_copilot": {
+          "url": "https://www.microsoft.com/ja-jp/copilot/pricing/individuals",
+          "document_hash": "048d5d9e215fc2769e476be77d241217ae0195be4450cea5be47c6f09528670b",
+          "checked_at": "2026-12-26T01:02:10Z"
+        }
+      },
+      "reviewed_at": "2026-12-26T04:10:31Z",
+      "approved": true
+    },
+    {
+      "target": "comparison/microsoft_copilot/fact/CMP-07",
+      "fingerprint": "6c5354e117997d7f262035c9fc45963b3336b695ccf53a52a304abf615358cf6",
+      "snapshot_generated_at": "2026-12-26T01:03:47Z",
+      "sources": {
+        "prices:microsoft_copilot": {
+          "url": "https://www.microsoft.com/ja-jp/copilot/pricing/individuals",
+          "document_hash": "048d5d9e215fc2769e476be77d241217ae0195be4450cea5be47c6f09528670b",
+          "checked_at": "2026-12-26T01:02:10Z"
+        }
+      },
+      "reviewed_at": "2026-12-26T04:10:31Z",
+      "approved": true
+    },
+    {
+      "target": "comparison/microsoft_copilot/fact/CMP-08",
+      "fingerprint": "8bb40550662e5b5dc5293e28d25db8a7951f42d2dfbdeaabd07cca80510050ca",
+      "snapshot_generated_at": "2026-12-26T01:03:47Z",
+      "sources": {
+        "prices:microsoft_copilot": {
+          "url": "https://www.microsoft.com/ja-jp/copilot/pricing/individuals",
+          "document_hash": "048d5d9e215fc2769e476be77d241217ae0195be4450cea5be47c6f09528670b",
+          "checked_at": "2026-12-26T01:02:10Z"
+        }
+      },
+      "reviewed_at": "2026-12-26T04:10:31Z",
+      "approved": true
+    },
+    {
+      "target": "comparison/microsoft_copilot/fact/CMP-09",
+      "fingerprint": "abf2b8b3307d777f7c218ed1d00811d5bef1ff1eb813e49f7f0a836976ed0986",
+      "snapshot_generated_at": "2026-12-26T01:03:47Z",
+      "sources": {
+        "api:microsoft_api": {
+          "url": "https://learn.microsoft.com/en-us/microsoft-365-copilot/extensibility/copilot-apis-overview",
+          "document_hash": "1b50db057c515ed0771477522c1480b2fe58027a88af3b1a8668ca68c98912e9",
+          "checked_at": "2026-12-26T01:02:39Z"
+        }
+      },
+      "reviewed_at": "2026-12-26T04:10:31Z",
+      "approved": true
+    },
+    {
+      "target": "comparison/microsoft_copilot/price/365_family",
+      "fingerprint": "bbdeae61b673d85c211a8808d07055f84f14dee13e521abaa85c422f625fe182",
+      "snapshot_generated_at": "2026-12-26T01:03:47Z",
+      "sources": {
+        "prices:microsoft_copilot": {
+          "url": "https://www.microsoft.com/ja-jp/copilot/pricing/individuals",
+          "document_hash": "048d5d9e215fc2769e476be77d241217ae0195be4450cea5be47c6f09528670b",
+          "checked_at": "2026-12-26T01:02:10Z"
+        }
+      },
+      "reviewed_at": "2026-12-26T04:10:31Z",
+      "approved": true
+    },
+    {
+      "target": "comparison/microsoft_copilot/price/365_personal",
+      "fingerprint": "cd134eb250ee6e6e2fb31d8d852f0dc8b58e2e9fdf68c67911e8345135d4d91d",
+      "snapshot_generated_at": "2026-12-26T01:03:47Z",
+      "sources": {
+        "prices:microsoft_copilot": {
+          "url": "https://www.microsoft.com/ja-jp/copilot/pricing/individuals",
+          "document_hash": "048d5d9e215fc2769e476be77d241217ae0195be4450cea5be47c6f09528670b",
+          "checked_at": "2026-12-26T01:02:10Z"
+        }
+      },
+      "reviewed_at": "2026-12-26T04:10:31Z",
+      "approved": true
+    },
+    {
+      "target": "comparison/microsoft_copilot/price/365_premium",
+      "fingerprint": "600ce9a67f1df299b86affe26ee11605848ef5213c4c550af0787444ed6b4673",
+      "snapshot_generated_at": "2026-12-26T01:03:47Z",
+      "sources": {
+        "prices:microsoft_copilot": {
+          "url": "https://www.microsoft.com/ja-jp/copilot/pricing/individuals",
+          "document_hash": "048d5d9e215fc2769e476be77d241217ae0195be4450cea5be47c6f09528670b",
+          "checked_at": "2026-12-26T01:02:10Z"
+        }
+      },
+      "reviewed_at": "2026-12-26T04:10:31Z",
+      "approved": true
+    }
+  ]
 }
