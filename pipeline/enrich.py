@@ -12,6 +12,7 @@ from urllib.request import Request,build_opener,HTTPRedirectHandler
 from urllib.error import HTTPError,URLError
 
 from .configuration import LIMITS
+from .collectors.news.collect import in_daily
 
 MODEL=LIMITS["model"]
 ENDPOINT="https://generativelanguage.googleapis.com/v1beta/models/"+MODEL+":generateContent"
@@ -138,19 +139,35 @@ def records_from(bundle,kind):
         raise ValueError("record IDs")
     return records
 
-def news_plan(records):
-    groups={c:[] for c in CATEGORIES}
+def news_plan(records, as_of=None):
+    groups={daily:{c:[] for c in CATEGORIES} for daily in (True,False)}
     for r in records:
-        if r["category"] not in groups: raise ValueError("category")
-        groups[r["category"]].append(r)
-    for values in groups.values():
-        values.sort(key=lambda r:(r["signals"]["tier"],r["published_at"]),reverse=True)
+        if r["category"] not in CATEGORIES: raise ValueError("category")
+        groups[in_daily(r,as_of)][r["category"]].append(r)
     chosen=[]
-    # Give each of the five categories a chance before taking additional records.
-    while len(chosen)<LIMITS['news_candidates_for_ai'] and any(groups.values()):
-        for cat in CATEGORIES:
-            if groups[cat] and len(chosen)<LIMITS['news_candidates_for_ai']: chosen.append(groups[cat].pop(0))
+    # Exhaust the current 24-hour window before older weekly candidates.
+    # Preserve category round-robin and the same total candidate budget.
+    for daily in (True,False):
+        for values in groups[daily].values():
+            values.sort(key=lambda r:(r["signals"]["tier"],r["published_at"]),reverse=True)
+        while len(chosen)<LIMITS['news_candidates_for_ai'] and any(groups[daily].values()):
+            for cat in CATEGORIES:
+                if groups[daily][cat] and len(chosen)<LIMITS['news_candidates_for_ai']:
+                    chosen.append(groups[daily][cat].pop(0))
     return [chosen[n:n+LIMITS['news_batch_size']] for n in range(0,len(chosen),LIMITS['news_batch_size'])]
+
+def daily_coverage(records, reviewed, as_of):
+    by_id={r["id"]:r for r in reviewed}
+    counts={}
+    for c in CATEGORIES:
+        recent=[r for r in records if r["category"]==c and in_daily(r,as_of)]
+        results=[by_id[r["id"]] for r in recent if r["id"] in by_id]
+        counts[c]={"input":len(recent),"processed":len(results),
+                   "unprocessed":len(recent)-len(results),
+                   "include":sum(r["decision"]=="include" for r in results),
+                   "exclude":sum(r["decision"]=="exclude" for r in results),
+                   "review":sum(r["decision"]=="review" for r in results)}
+    return counts
 
 def feature_plan(records,day):
     if any(r["service"] not in SERVICES for r in records): raise ValueError("service")
@@ -179,7 +196,9 @@ def process(bundle,root,key,requester=request_batch,clock_date=None):
     if not key:
         budget.stopped="secret_missing"
     day=clock_date or datetime.now(timezone.utc).date()
-    plans=(("news",news_module,news_plan(news)),("features",feature_module,feature_plan(features,day)))
+    as_of_raw=bundle["sections"]["news"].get("data",{}).get("as_of")
+    as_of=datetime.fromisoformat(as_of_raw) if as_of_raw else None
+    plans=(("news",news_module,news_plan(news,as_of)),("features",feature_module,feature_plan(features,day)))
     for kind,module,batches in plans:
         for batch in batches:
             if budget.stopped: break
@@ -192,10 +211,9 @@ def process(bundle,root,key,requester=request_batch,clock_date=None):
                 budget.stopped="batch_input_or_validation"
                 break
     # Use existing tested 24h/7d selector. All entries remain review candidates.
-    as_of=bundle["sections"]["news"].get("data",{}).get("as_of")
     selection={"daily":[],"weekly":[],"widget":{}}
     if as_of and out["news"]:
-        selection=news_module.select(out["news"],datetime.fromisoformat(as_of))
+        selection=news_module.select(out["news"],as_of)
     processed={k:{r["id"] for r in v} for k,v in out.items()}
     coverage={k:{"input":len(v),"processed":len(processed[k]),"unprocessed":len(v)-len(processed[k]),
                  "pending_ids":[r["id"] for r in v if r["id"] not in processed[k]]}
@@ -209,6 +227,7 @@ def process(bundle,root,key,requester=request_batch,clock_date=None):
             "retry_attempts":budget.retry_attempts,"transient_errors":budget.transient_errors,
             "recovered_batches":budget.recovered_batches,"last_transient_error":budget.last_transient_error,
             "coverage":coverage,"news_review":out["news"],"feature_review":out["features"],"selection":selection_ids,
+            "news_daily_coverage":daily_coverage(news,out["news"],as_of),
             "news_category_coverage":{c:{"input":sum(r["category"]==c for r in news),
                                          "processed":sum(r["category"]==c for r in out["news"])} for c in CATEGORIES},
             "feature_service_coverage":{s:{"input":sum(r["service"]==s for r in features),
@@ -229,6 +248,7 @@ def main():
     (root/"enriched-review-bundle.json").write_text(json.dumps(bundle,ensure_ascii=True,allow_nan=False),encoding="utf-8")
     print("ENRICH_COVERAGE "+json.dumps(r["coverage"],sort_keys=True))
     print("ENRICH_NEWS_CATEGORIES "+json.dumps(r["news_category_coverage"],sort_keys=True))
+    print("ENRICH_DAILY_COVERAGE "+json.dumps(r["news_daily_coverage"],sort_keys=True))
     print("ENRICH_FEATURE_SERVICES "+json.dumps(r["feature_service_coverage"],sort_keys=True))
     print("ENRICH_SELECTION_COUNTS "+json.dumps({"daily":len(r["selection"]["daily_ids"]),"weekly":len(r["selection"]["weekly_ids"]),"widget":sum(v is not None for v in r["selection"]["widget_ids"].values()),"review_pending":sum(x["decision"]=="review" for x in r["news_review"])}))
     print("ENRICH_API_USAGE "+json.dumps({"attempts":r["attempted_api_calls"],"request_bytes":r["request_bytes"],"stop_reason":r["stop_reason"],"max_output_tokens_per_request":MAX_OUTPUT}))

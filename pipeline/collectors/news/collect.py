@@ -128,14 +128,22 @@ def signals(record):
         tier = 1
     return {"tier": tier, "protected": protected, "title_only": not bool(excerpt)}
 
-def rank_candidates(records, limit=SOURCE_LIMIT):
+def in_daily(record, as_of):
+    if as_of is None:
+        return False
+    published = datetime.fromisoformat(record["published_at"])
+    return as_of - timedelta(hours=24) < published <= as_of
+
+
+def rank_candidates(records, limit=SOURCE_LIMIT, as_of=None):
     # Reserve one place for a recent ambiguous candidate when available, to avoid total keyword dependence.
     decorated = [dict(r, signals=signals(r)) for r in records]
-    ordered = sorted(decorated, key=lambda r: (r["signals"]["tier"], r["published_at"]), reverse=True)
+    ordered = sorted(decorated, key=lambda r: (in_daily(r, as_of), r["signals"]["tier"], r["published_at"]), reverse=True)
     if len(ordered) <= limit:
         return ordered
     selected = ordered[:limit]
-    uncertain = [r for r in ordered[limit:] if r["signals"]["tier"] == 1]
+    uncertain = [r for r in ordered[limit:] if r["signals"]["tier"] == 1
+                 and in_daily(r, as_of) == in_daily(selected[-1], as_of)] if selected else []
     if uncertain and limit > 1 and not any(r["signals"]["tier"] == 1 for r in selected) and selected[-1]["signals"]["tier"] < 3:
         selected[-1] = max(uncertain, key=lambda r:r["published_at"])
     return selected
@@ -197,9 +205,10 @@ def main():
                 raw, mime = get(url, 2_000_000)
                 found, undated, invalid = parse(raw, category, hosts, now)
                 unique = dedupe(found)
-                selected = rank_candidates([dict(r, source=source) for r in unique])
+                selected = rank_candidates([dict(r, source=source) for r in unique], as_of=now)
                 status.update(status="ok", recent=len(found), unique=len(unique),
-                              selected=len(selected), protected_selected=sum(r["signals"]["protected"] for r in selected),
+                              selected=len(selected), daily_unique=sum(in_daily(r, now) for r in unique),
+                              daily_selected=sum(in_daily(r, now) for r in selected), protected_selected=sum(r["signals"]["protected"] for r in selected),
                               title_only_selected=sum(r["signals"]["title_only"] for r in selected), truncated=len(unique)>SOURCE_LIMIT,
                               undated=undated, invalid=invalid)
                 records.extend(selected)

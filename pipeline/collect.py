@@ -104,6 +104,10 @@ def collect_review(root):
         sections[job]=execute(job,root)
         result=sections[job]
         print("COLLECTION_SECTION "+json.dumps({"section":job,**{k:v for k,v in result.items() if k!="data"}}),flush=True)
+        if job=="news":
+            counts=[{k:s.get(k) for k in ("source","category","status","daily_unique","daily_selected")}
+                    for s in result.get("data",{}).get("sources",[])]
+            print("NEWS_DAILY_SOURCE_COUNTS "+json.dumps(counts,sort_keys=True),flush=True)
     r=bundle(sections)
     (root/"review-bundle.json").write_text(json.dumps(r,ensure_ascii=True,allow_nan=False),encoding="utf-8")
     if r["status"]=="failed": raise SystemExit("NO_USABLE_SECTIONS")
