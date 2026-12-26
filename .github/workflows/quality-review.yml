@@ -1,0 +1,45 @@
+name: Comparison quality review
+on:
+  workflow_dispatch:
+permissions: {}
+jobs:
+  review:
+    if: github.repository == 'a0024ons2/ai-trend' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Fetch exact public main revision without credentials
+        env:
+          SOURCE_SHA: ${{ github.sha }}
+        run: |
+          set -euo pipefail
+          base="$RUNNER_TEMP/ai-trend-quality"
+          mkdir "$base"
+          git init -q "$base/repo"
+          cd "$base/repo"
+          git fetch --no-tags --depth=1 https://github.com/a0024ons2/ai-trend.git "$SOURCE_SHA"
+          test "$(git rev-parse FETCH_HEAD)" = "$SOURCE_SHA"
+          git checkout --detach FETCH_HEAD
+      - name: Run backend tests
+        run: |
+          set -euo pipefail
+          cd "$RUNNER_TEMP/ai-trend-quality/repo"
+          python3 -m unittest discover -s tests -t . -q
+      - name: Generate read-only review manifest from public snapshot
+        run: |
+          set -euo pipefail
+          base="$RUNNER_TEMP/ai-trend-quality"
+          cd "$base/repo"
+          python3 -m pipeline.refresh_snapshot fetch "$base/previous.json"
+          python3 -m pipeline.review_ledger manifest "$base/previous.json" "$base/review-manifest.json"
+          python3 - <<'PY' >> "$GITHUB_STEP_SUMMARY"
+          import json, os
+          from pathlib import Path
+          data = json.loads((Path(os.environ["RUNNER_TEMP"])/"ai-trend-quality/review-manifest.json").read_text())
+          print("## Manual comparison review")
+          print("Snapshot:", data["snapshot_generated_at"])
+          print("Eligible:", data["eligible"])
+          print("Blocked:", json.dumps(data["blocked"]))
+          print("No approvals issued. No API calls or publication.")
+          print("Full manifest: expand the final step log.")
+          PY

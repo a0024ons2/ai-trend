@@ -11,6 +11,7 @@ from urllib.error import URLError
 
 from . import snapshot as sn, snapshot_adapter as sa, diff_update as du, publish_snapshot as ps
 from .configuration import LIMITS
+from . import review_ledger as rl
 from .source_inventory import inventory
 
 require = du.require
@@ -93,7 +94,7 @@ def bound_articles(s):
     coverage={c:"partial" if w["status"]!="unconfirmed" else "unconfirmed" for c,w in s["widget"].items()}
     s["daily_ids"],s["weekly_ids"],s["widget"]=sn.select(s["articles"],sn.ts(s["window_end"]),coverage)
 
-def refresh(previous,bundle,now=None):
+def refresh(previous,bundle,now=None,approvals=None):
     now=now or utcnow()
     existing(sn.encode(previous),now)
     incoming,_=sa.preview(bundle,now)
@@ -104,6 +105,7 @@ def refresh(previous,bundle,now=None):
     updated,delta=du.update(previous,incoming,now)
     require(delta["mode"]=="partial_update" and not delta["preserved_previous"],"no usable update; keep previous")
     preserve_values(previous,updated)
+    delta["review_approvals"]=rl.apply(previous,updated,approvals or [])
     bound_articles(updated)
     sn.validate(updated,now)
     return updated,delta
@@ -113,7 +115,7 @@ def prepare(previous_path,review_dir,site_dir,now=None):
     require(Path(previous_path).stat().st_size<=sn.MAX_BYTES,"previous too large")
     previous=existing(Path(previous_path).read_bytes(),now)
     bundle=du.read_json(Path(review_dir)/"enriched-review-bundle.json",20_000_000)
-    s,d=refresh(previous,bundle,now)
+    s,d=refresh(previous,bundle,now,approvals=rl.load())
     dest=Path(site_dir)
     dest.mkdir(exist_ok=False)
     sn.write_atomic(dest/"snapshot.json",s,now)
@@ -131,7 +133,7 @@ def prepare(previous_path,review_dir,site_dir,now=None):
             "prices":sum(p["amount"]["value"] is not None for x in s["comparison"] for p in x["plans"]),
             "models":len(s["llm_oss"]),"source_changes":dict(Counter(d["source_changes"].values())),
             "candidate_models":len(d["candidate_review"]["models"]),"candidate_benchmarks":d["candidate_review"]["benchmarks"],
-            "article_conflicts":d["article_conflicts"]}
+            "article_conflicts":d["article_conflicts"],"review_approvals":d["review_approvals"]}
 
 def verify_once(expected_hash,expected_size,now=None):
     require(re.fullmatch("[a-f0-9]{64}",expected_hash) and type(expected_size) is int and
